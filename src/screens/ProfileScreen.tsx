@@ -94,11 +94,10 @@ function ProfileScreenInner() {
   } = useChance();
   const user = state.currentUser;
   const bookmarkIds = user ? state.bookmarksByUser?.[user.id] ?? [] : [];
-  const nextSavedStart = state.outings
-    .filter((outing) => bookmarkIds.includes(outing.id) && new Date(outing.startsAt).getTime() >= Date.now())
-    .map((outing) => outing.startsAt)
-    .sort()[0];
-  const bookmarksNow = useMomentClock(nextSavedStart);
+  const savedStarts = state.outings
+    .filter((outing) => bookmarkIds.includes(outing.id))
+    .map((outing) => outing.startsAt);
+  const bookmarksNow = useMomentClock(savedStarts);
   // 25/10 · Lot C : à l’accès au profil, priorité baissée / mention
   // recalculées sur les 3 mois glissants (levée automatique).
   useEffect(() => {
@@ -183,7 +182,7 @@ function ProfileScreenInner() {
   ].filter(Boolean);
   const displayTags = mergeProfileTags(user.interests, user.customFilters);
 
-  const savedMoments = bookmarkedOutings(state, Math.max(bookmarksNow, Date.now()));
+  const savedMoments = bookmarkedOutings(state, bookmarksNow);
   const pastMoments = getMyPastMoments();
   const pendingConsents = getPendingMomentPhotoConsentsForMe();
   const nextConsent = pendingConsents[0];
