@@ -1,49 +1,37 @@
-import { ViewStyle } from 'react-native';
-import { colors } from './colors';
+import { colors, categoryColors } from './colors';
 import { fonts, typography } from './typography';
 
 export const spacing = {
-  xs: 4,
-  sm: 8,
-  md: 12,
-  lg: 16,
+  xs: 8,
+  sm: 12,
+  md: 16,
+  lg: 20,
   xl: 24,
   xxl: 32,
   xxxl: 48,
+  /** Marge d’écran (gauche/droite) */
+  screen: 24,
+  /** Entre deux blocs */
+  block: 32,
 } as const;
 
 export const radius = {
-  sm: 8,
-  md: 12,
+  sm: 12,
+  md: 16,
   lg: 20,
   xl: 28,
+  /** Cartes : rayon 16 (Pro md) */
+  card: 16,
   full: 999,
-} as const;
-
-export const shadows = {
-  card: {
-    shadowColor: '#1C1917',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 3,
-  } as ViewStyle,
-  soft: {
-    shadowColor: '#1C1917',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
-  } as ViewStyle,
 } as const;
 
 export const theme = {
   colors,
+  categoryColors,
   typography,
   fonts,
   spacing,
   radius,
-  shadows,
 } as const;
 
-export { colors, typography, fonts };
+export { colors, categoryColors, typography, fonts };

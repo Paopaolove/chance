@@ -1,27 +1,18 @@
-export function formatOutingWhen(iso: string): string {
+import {
+  formatParisTime,
+  isParisSameDay,
+  isParisTomorrow,
+} from './parisTime';
+
+export function formatOutingWhen(iso: string, nowMs = Date.now()): string {
+  const time = formatParisTime(iso);
+
+  if (isParisSameDay(iso, nowMs)) return `Ce soir · ${time}`;
+  if (isParisTomorrow(iso, nowMs)) return `Demain · ${time}`;
+
   const d = new Date(iso);
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  const isTomorrow =
-    d.getFullYear() === tomorrow.getFullYear() &&
-    d.getMonth() === tomorrow.getMonth() &&
-    d.getDate() === tomorrow.getDate();
-
-  const time = d.toLocaleTimeString('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
-  if (sameDay) return `Ce soir · ${time}`;
-  if (isTomorrow) return `Demain · ${time}`;
-
   const date = d.toLocaleDateString('fr-FR', {
+    timeZone: 'Europe/Paris',
     weekday: 'short',
     day: 'numeric',
     month: 'short',
@@ -42,9 +33,9 @@ export function planLabel(plan: string): string {
     case 'essai':
       return 'Essai 1 mois illimité';
     case 'payg':
-      return 'À la sortie (6,90 €)';
+      return 'À l’unité (6,90 €)';
     case 'essentiel':
-      return 'Essentiel (4 sorties / mois)';
+      return 'Essentiel (4 moments / mois)';
     case 'illimite':
       return 'Illimité';
     default:
@@ -59,7 +50,7 @@ export function formatRatingAverage(average: number): string {
 
 /** Exact empty-reviews / new-user French copy. */
 export function newUserChanceCopy(firstName: string): string {
-  return `${firstName} vient d’arriver. Donne-lui sa Chance.`;
+  return `${firstName} vient d’arriver. Donne-lui son Moment.`;
 }
 
 /** Profile / card line: « 4,6 · 12 sorties » or new-user copy. */
@@ -71,6 +62,16 @@ export function formatRatingLine(
   if (outingCount <= 0 || average == null) {
     return newUserChanceCopy(firstName);
   }
-  const sorties = outingCount === 1 ? '1 sortie' : `${outingCount} sorties`;
+  const sorties = outingCount === 1 ? '1 moment' : `${outingCount} moments`;
   return `${formatRatingAverage(average)} · ${sorties}`;
+}
+
+/** Résumé d’un avis déjà donné : « Rencontre 4/5 · Lieu 5/5 ». */
+export function formatGivenReviewScores(review: {
+  rating: number;
+  venueRating?: number;
+}): string {
+  const lieu =
+    review.venueRating != null ? `${review.venueRating}/5` : '—';
+  return `Rencontre ${review.rating}/5 · Lieu ${lieu}`;
 }

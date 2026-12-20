@@ -16,6 +16,9 @@ import { Review } from '../data/types';
 import { RootStackParamList } from '../navigation/types';
 import { colors, fonts, radius, spacing, typography } from '../theme';
 import { formatRatingAverage } from '../utils/format';
+import { useOpenUserProfile } from '../utils/openUserProfile';
+import { Avatar } from '../components/Avatar';
+import { isDemoEnabled } from '../utils/devMode';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type R = RouteProp<RootStackParamList, 'Reviews'>;
@@ -27,6 +30,7 @@ function stars(n: number): string {
 export function ReviewsScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<R>();
+  const openProfile = useOpenUserProfile();
   const {
     state,
     getReviewsForUser,
@@ -80,32 +84,42 @@ export function ReviewsScreen() {
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
+      <Pressable
+        style={styles.subjectRow}
+        onPress={() => openProfile(userId)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={`Voir le profil de ${userName}`}
+      >
+        <Avatar name={userName} seed={userId} size={40} />
+        <Text style={styles.subjectName}>{userName}</Text>
+      </Pressable>
       {isNew ? (
         <Text style={[styles.header, styles.headerNew]}>
-          {`${userName} vient d’arriver. Donne-lui sa `}
-          <Text style={styles.chanceBrand}>Chance</Text>
+          {`${userName} vient d’arriver. Donne-lui son `}
+          <Text style={styles.chanceBrand}>Moment</Text>
           {'.'}
         </Text>
       ) : (
         <Text style={styles.header}>
           {`${formatRatingAverage(stats.average!)} · ${
             stats.outingCount === 1
-              ? '1 sortie'
-              : `${stats.outingCount} sorties`
+              ? '1 moment'
+              : `${stats.outingCount} moments`
           }`}
         </Text>
       )}
       <Text style={styles.sub}>
         Commentaire et réponse non modifiables. Le texte peut être masqué
-        d’un commun accord — la note et le nombre de sorties restent.
+        d’un commun accord — la note et le nombre de moments restent.
       </Text>
 
       {!reviews.length ? (
         <View style={styles.emptyWrap}>
           <Text style={styles.emptyTitle}>Pas encore d’avis</Text>
           <Text style={styles.emptySub}>
-            {`${userName} vient d’arriver. Donne-lui sa `}
-            <Text style={styles.chanceBrand}>Chance</Text>
+            {`${userName} vient d’arriver. Donne-lui son `}
+            <Text style={styles.chanceBrand}>Moment</Text>
             {'.'}
           </Text>
         </View>
@@ -130,14 +144,21 @@ export function ReviewsScreen() {
           return (
             <View key={review.id} style={styles.card}>
               <Text style={styles.stars}>{stars(review.rating)}</Text>
-              <Text style={styles.meta}>
-                {fromName} ·{' '}
-                {new Date(review.createdAt).toLocaleDateString('fr-FR', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                })}
-              </Text>
+              <Pressable
+                onPress={() => openProfile(review.fromUserId)}
+                accessibilityRole="button"
+                accessibilityLabel={`Voir le profil de ${fromName}`}
+                hitSlop={8}
+              >
+                <Text style={styles.meta}>
+                  {fromName} ·{' '}
+                  {new Date(review.createdAt).toLocaleDateString('fr-FR', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </Text>
+              </Pressable>
 
               {review.textHidden ? (
                 <Text style={styles.hidden}>
@@ -164,6 +185,8 @@ export function ReviewsScreen() {
               {canReply ? (
                 <View style={styles.replyForm}>
                   <TextInput
+                    selectionColor={colors.primary}
+                    cursorColor={colors.primary}
                     style={styles.input}
                     placeholder="Une réponse (1 max)…"
                     placeholderTextColor={colors.textMuted}
@@ -186,7 +209,7 @@ export function ReviewsScreen() {
                   onPress={() => {
                     Alert.alert(
                       'Masquer le texte',
-                      'Les deux personnes doivent accepter. Seul le texte disparaît — la note et le nombre de sorties restent.',
+                      'Les deux personnes doivent accepter. Seul le texte disparaît — la note et le nombre de moments restent.',
                       [
                         { text: 'Annuler', style: 'cancel' },
                         {
@@ -225,8 +248,10 @@ export function ReviewsScreen() {
                 <View style={styles.waitingBox}>
                   <Text style={styles.waitingHide}>
                     En attente de l’accord de l’autre personne. La note et le
-                    compteur de sorties restent.
+                    compteur de moments restent.
                   </Text>
+                  {/* Outil démo : développement seulement (__DEV__). */}
+                  {isDemoEnabled() ? (
                   <Pressable
                     onPress={() => {
                       const result = simulateOtherHideConsent(review.id);
@@ -247,6 +272,7 @@ export function ReviewsScreen() {
                       Démo · simuler accord de l’autre
                     </Text>
                   </Pressable>
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -265,6 +291,17 @@ export function ReviewsScreen() {
 }
 
 const styles = StyleSheet.create({
+  subjectRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.md,
+    alignSelf: 'flex-start',
+  },
+  subjectName: {
+    ...typography.subtitle,
+    color: colors.text,
+  },
   scroll: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, paddingBottom: spacing.xxxl },
   header: {
@@ -277,8 +314,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts.medium,
   },
   chanceBrand: {
-    color: colors.primary,
-    fontFamily: fonts.bold,
+    color: colors.text,
+    fontFamily: fonts.brand,
   },
   sub: {
     ...typography.caption,
@@ -312,7 +349,7 @@ const styles = StyleSheet.create({
   },
   stars: {
     fontSize: 18,
-    color: colors.primaryDark,
+    color: colors.text,
     letterSpacing: 2,
   },
   meta: {
@@ -334,7 +371,9 @@ const styles = StyleSheet.create({
   },
   replyBox: {
     marginTop: spacing.md,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.md,
     padding: spacing.md,
   },
@@ -347,7 +386,7 @@ const styles = StyleSheet.create({
   replyText: { ...typography.body, color: colors.text },
   replyForm: { marginTop: spacing.md, gap: spacing.sm },
   input: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
@@ -360,7 +399,7 @@ const styles = StyleSheet.create({
   hideBtn: { marginTop: spacing.md },
   hideText: {
     ...typography.caption,
-    color: colors.primary,
+    color: colors.text,
     fontFamily: fonts.semiBold,
   },
   waitingBox: { marginTop: spacing.sm },

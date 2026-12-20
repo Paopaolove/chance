@@ -1,24 +1,26 @@
 import { TextStyle } from 'react-native';
 
 export const fonts = {
-  regular: 'PlusJakartaSans_400Regular',
-  medium: 'PlusJakartaSans_500Medium',
-  semiBold: 'PlusJakartaSans_600SemiBold',
-  bold: 'PlusJakartaSans_700Bold',
+  regular: 'InterTight_400Regular',
+  medium: 'InterTight_500Medium',
+  semiBold: 'InterTight_600SemiBold',
+  bold: 'InterTight_700Bold',
+  /** Mot-symbole « Moment » uniquement */
+  brand: 'Fraunces_500Medium',
 } as const;
 
 export const typography = {
   hero: {
     fontFamily: fonts.bold,
-    fontSize: 34,
-    letterSpacing: -0.6,
-    lineHeight: 40,
+    fontSize: 40,
+    letterSpacing: -1.2,
+    lineHeight: 44,
   } as TextStyle,
   title: {
     fontFamily: fonts.bold,
-    fontSize: 26,
-    letterSpacing: -0.4,
-    lineHeight: 32,
+    fontSize: 28,
+    letterSpacing: -0.6,
+    lineHeight: 34,
   } as TextStyle,
   subtitle: {
     fontFamily: fonts.semiBold,

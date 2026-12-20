@@ -18,10 +18,18 @@ export type PriorityNotifType =
   | 'confirm_reminder'
   | 'confirmed'
   | 'chat_unlock'
+  | 'message'
   | 'late'
+  | 'imprevu'
   | 'cancellation'
   | 'new_venue'
-  | 'rate_after';
+  | 'rate_after'
+  /** Photo d’un moment passé à accepter (ou réponse à ma photo) → Profil. */
+  | 'moment_photo'
+  /** 18/10 · Fin du moment, présence non indiquée → détail du moment. */
+  | 'presence_check'
+  /** 25/10 soir · Lieu partenaire à H+30 : liste des prénoms confirmés à pointer. */
+  | 'partner_venue_check';
 
 export type ScheduledNotifIds = {
   accepted?: string;
@@ -154,17 +162,21 @@ export async function scheduleAcceptedConfirmNotifications(input: {
   hostName: string;
   confirmDeadlineAt: string;
   requestId: string;
+  outingId?: string;
 }): Promise<ScheduledNotifIds & { pushOk: boolean }> {
   const ids: ScheduledNotifIds = {};
   const granted = await ensureNotificationPermissions();
   if (!granted) return { ...ids, pushOk: false };
+
+  const idsData: Record<string, string> = { requestId: input.requestId };
+  if (input.outingId) idsData.outingId = input.outingId;
 
   const accepted = await sendPriorityPush({
     type: 'accepted',
     title: 'Tu es accepté !',
     body: `${input.hostName} t’a accepté pour « ${input.outingTitle} ». Confirme ta place dans 10 min.`,
     delaySeconds: 1,
-    data: { requestId: input.requestId },
+    data: idsData,
   });
   if (accepted.pushOk) ids.accepted = accepted.id;
 
@@ -177,7 +189,7 @@ export async function scheduleAcceptedConfirmNotifications(input: {
       title: 'Plus que 3 min',
       body: `Confirme ta place pour « ${input.outingTitle} » avant la fin du délai.`,
       delaySeconds: secondsUntilReminder,
-      data: { requestId: input.requestId },
+      data: idsData,
     });
     if (reminder.pushOk) ids.reminder3min = reminder.id;
   }
@@ -189,9 +201,12 @@ export async function scheduleChatUnlockNotification(input: {
   outingTitle: string;
   startsAt: string;
   outingId: string;
+  requestId?: string;
 }): Promise<string | null> {
   const granted = await ensureNotificationPermissions();
   if (!granted) return null;
+  const data: Record<string, string> = { outingId: input.outingId };
+  if (input.requestId) data.requestId = input.requestId;
   const opensAt = getChatOpensAt(input.startsAt);
   const seconds = (opensAt.getTime() - Date.now()) / 1000;
   if (seconds > 2) {
@@ -200,7 +215,7 @@ export async function scheduleChatUnlockNotification(input: {
       title: 'Chat ouvert',
       body: `Le chat pour « ${input.outingTitle} » est déverrouillé (H−1).`,
       delaySeconds: seconds,
-      data: { outingId: input.outingId },
+      data,
     });
     return r.pushOk ? r.id : null;
   }
@@ -208,7 +223,7 @@ export async function scheduleChatUnlockNotification(input: {
     'Chat ouvert',
     `Le chat pour « ${input.outingTitle} » est déverrouillé (H−1).`,
     opensAt,
-    { type: 'chat_unlock', outingId: input.outingId },
+    { type: 'chat_unlock', ...data },
   );
 }
 
@@ -216,7 +231,7 @@ export async function scheduleChatUnlockNotification(input: {
 export async function simulateDemoNotifications(input?: {
   outingTitle?: string;
 }): Promise<{ ok: true; pushOk: boolean } | { ok: false; reason: string }> {
-  const title = input?.outingTitle ?? 'ta sortie';
+  const title = input?.outingTitle ?? 'ton moment';
   const granted = await ensureNotificationPermissions();
   if (!granted) return { ok: false, reason: 'permission_denied' };
 
@@ -276,7 +291,7 @@ export async function simulateDemoNotifications(input?: {
     },
     {
       type: 'rate_after',
-      title: 'Noter la sortie',
+      title: 'Noter le moment',
       body: `Démo · comment s’est passée « ${title} » ?`,
       delay: 17,
     },
@@ -296,6 +311,19 @@ export async function simulateDemoNotifications(input?: {
   return { ok: true, pushOk: anyOk };
 }
 
+export async function cancelScheduledNotificationIds(
+  ids: Array<string | null | undefined>,
+): Promise<void> {
+  for (const id of ids) {
+    if (!id) continue;
+    try {
+      await Notifications.cancelScheduledNotificationAsync(id);
+    } catch {
+      // ignore — already fired or unknown id
+    }
+  }
+}
+
 export async function cancelAllChanceNotifications(): Promise<void> {
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
@@ -309,7 +337,7 @@ export async function ensureAndroidChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
   try {
     await Notifications.setNotificationChannelAsync('chance-default', {
-      name: 'Chance',
+      name: 'Moment',
       importance: Notifications.AndroidImportance.DEFAULT,
     });
   } catch {

@@ -11,10 +11,16 @@ import {
   View,
 } from 'react-native';
 import { Button } from '../components/Button';
+import { GivenReviewSummary } from '../components/GivenReviewSummary';
+import { RedoMomentLink } from '../components/RedoMomentLink';
+import { isPartnerListing } from '../utils/partners';
 import { useChance } from '../data/ChanceContext';
 import { LowStarReasonKind } from '../data/types';
 import { RootStackParamList } from '../navigation/types';
 import { colors, fonts, radius, spacing, typography } from '../theme';
+import { useOpenUserProfile } from '../utils/openUserProfile';
+import { pickMomentPhoto } from '../utils/pickProfilePhoto';
+import { MOMENT_PHOTOS_MAX_PER_PERSON } from '../utils/momentPhotos';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type R = RouteProp<RootStackParamList, 'LeaveReview'>;
@@ -28,8 +34,22 @@ const LOW_STAR_MOTIVES: { kind: LowStarReasonKind; label: string }[] = [
 export function LeaveReviewScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<R>();
-  const { addReview } = useChance();
+  const openProfile = useOpenUserProfile();
+  const {
+    getOutingById,
+    addReview,
+    canLeaveReview,
+    getMyReviewFor,
+    canAddMomentPhoto,
+    addMomentPhoto,
+  } = useChance();
   const { outingId, toUserId, toUserName } = route.params;
+  const eligibility = canLeaveReview(outingId, toUserId);
+  const reviewedOuting = getOutingById(outingId);
+  // Relance vers une personne, jamais vers un lieu partenaire.
+  const canRedo =
+    !!reviewedOuting &&
+    !(isPartnerListing(reviewedOuting) && reviewedOuting.hostId === toUserId);
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5 | null>(null);
   const [wantToSeeAgain, setWantToSeeAgain] = useState<boolean | null>(null);
   const [lowStarKind, setLowStarKind] = useState<LowStarReasonKind | null>(
@@ -43,12 +63,26 @@ export function LeaveReviewScreen() {
   const [venueComment, setVenueComment] = useState('');
 
   const needsMotive = rating === 1 || rating === 2;
+  // Photo du moment : seulement après la rencontre (sortie terminée, présent).
+  const photoGate = canAddMomentPhoto(outingId);
+  const myPhotoCount = photoGate.ok
+    ? MOMENT_PHOTOS_MAX_PER_PERSON - photoGate.remaining
+    : MOMENT_PHOTOS_MAX_PER_PERSON;
+
+  const addPhotoThen = async (after?: () => void) => {
+    const uri = await pickMomentPhoto();
+    if (uri) {
+      const r = addMomentPhoto(outingId, uri);
+      if (!r.ok) Alert.alert('Impossible', 'La photo n’a pas pu être ajoutée.');
+    }
+    after?.();
+  };
 
   const onSubmit = () => {
     if (!rating) {
       Alert.alert(
         'Note requise',
-        'Réponds à « La sortie s’est-elle bien passée ? » (1 à 5 étoiles).',
+        'Réponds à « Le moment s’est-il bien passé ? » (1 à 5 étoiles).',
       );
       return;
     }
@@ -101,23 +135,115 @@ export function LeaveReviewScreen() {
     });
     if (!result.ok) {
       const messages: Record<string, string> = {
-        already_reviewed: 'Tu as déjà noté cette sortie.',
+        already_reviewed: 'Tu as déjà noté ce moment.',
         self: 'Tu ne peux pas te noter toi-même.',
         no_user: 'Profil manquant.',
         invalid_rating: 'Note invalide.',
         invalid_venue_rating: 'Note du lieu invalide.',
-        outing_not_found: 'Sortie introuvable.',
+        outing_not_found: 'Moment introuvable.',
+        not_completed:
+          'Tu ne peux noter qu’après un moment terminé (honoré).',
+        not_participant:
+          'Avis réservé aux participants d’un moment terminé.',
+        target_not_participant:
+          'Tu ne peux noter que quelqu’un qui a participé à ce moment.',
         low_star_reason_required: 'Motif requis pour une note basse.',
       };
       Alert.alert('Impossible', messages[result.reason] ?? result.reason);
+      return;
+    }
+    if (photoGate.ok) {
+      Alert.alert(
+        'Merci',
+        'Ton avis est publié. Ajouter une photo du moment ? Le lieu, la table, les gens.',
+        [
+          { text: 'Plus tard', style: 'cancel' },
+          {
+            text: 'Ajouter une photo du moment',
+            onPress: () => void addPhotoThen(),
+          },
+        ],
+      );
       return;
     }
     Alert.alert(
       'Merci',
       'Ton avis est publié. Les commentaires ne sont plus modifiables.',
     );
-    navigation.goBack();
+    // On reste ici : l’écran affiche l’avis envoyé + « Refaire un moment avec … ».
   };
+
+  if (!eligibility.ok) {
+    const given =
+      eligibility.reason === 'already_reviewed'
+        ? getMyReviewFor(outingId, toUserId)
+        : undefined;
+    if (given) {
+      return (
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+        >
+          <Text style={styles.hero}>Avis déjà envoyé</Text>
+          <Text style={styles.intro}>
+            Ton avis n’est plus modifiable. Voici ce que tu as publié.
+          </Text>
+          <GivenReviewSummary
+            review={given}
+            onPressVoirAvis={() =>
+              navigation.replace('Reviews', {
+                userId: toUserId,
+                userName: toUserName,
+              })
+            }
+            style={{ marginBottom: spacing.xl }}
+          />
+          {canRedo ? (
+            <RedoMomentLink userId={toUserId} firstName={toUserName} />
+          ) : null}
+          {photoGate.ok ? (
+            <View style={{ marginBottom: spacing.xl }}>
+              <Button
+                title="Ajouter une photo du moment"
+                variant="secondary"
+                onPress={() => void addPhotoThen()}
+              />
+              <Text style={styles.photoHint}>
+                Le lieu, la table, les gens. {myPhotoCount}/
+                {MOMENT_PHOTOS_MAX_PER_PERSON}
+              </Text>
+            </View>
+          ) : null}
+          <Button title="Retour" onPress={() => navigation.goBack()} />
+        </ScrollView>
+      );
+    }
+    const copy: Record<string, string> = {
+      not_completed:
+        'Tu ne peux noter qu’après un moment terminé (honoré).',
+      not_participant:
+        'Avis réservé aux participants d’un moment terminé.',
+      target_not_participant:
+        'Tu ne peux noter que quelqu’un qui a participé à ce moment.',
+      already_reviewed: 'Tu as déjà noté cette personne pour ce moment.',
+      self: 'Tu ne peux pas te noter toi-même.',
+      no_user: 'Profil manquant.',
+      outing_not_found: 'Moment introuvable.',
+    };
+    return (
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+      >
+        <Text style={styles.hero}>Avis indisponible</Text>
+        <Text style={styles.intro}>
+          {copy[eligibility.reason] ??
+            'Tu ne peux pas laisser d’avis pour ce moment.'}
+        </Text>
+        <Button title="Retour" onPress={() => navigation.goBack()} />
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView
@@ -131,13 +257,22 @@ export function LeaveReviewScreen() {
       </Text>
 
       <View style={styles.personBlock}>
-        <Text style={styles.blockTitle}>Rencontre</Text>
-        <Text style={styles.personHint}>
-          À propos de {toUserName} — respect et déroulé, pas le feeling.
-        </Text>
+        <Text style={styles.blockTitle}>La personne</Text>
+        <Pressable
+          onPress={() => openProfile(toUserId)}
+          accessibilityRole="button"
+          accessibilityLabel={`Voir le profil de ${toUserName}`}
+          hitSlop={8}
+        >
+          <Text style={styles.personHint}>
+            À propos de{' '}
+            <Text style={styles.personLink}>{toUserName}</Text>
+            {' '}— respect et déroulé, pas le feeling.
+          </Text>
+        </Pressable>
 
         <Text style={styles.label}>
-          La sortie s’est-elle bien passée ? (ponctualité, respect)
+          Le moment s’est-il bien passé ? (ponctualité, respect)
         </Text>
         <View style={styles.starsRow}>
           {([1, 2, 3, 4, 5] as const).map((n) => (
@@ -176,7 +311,10 @@ export function LeaveReviewScreen() {
             {LOW_STAR_MOTIVES.map((m) => (
               <Pressable
                 key={m.kind}
-                onPress={() => setLowStarKind(m.kind)}
+                onPress={() => {
+                  setLowStarKind(m.kind);
+                  if (m.kind !== 'autre') setLowStarOther('');
+                }}
                 style={[
                   styles.chip,
                   lowStarKind === m.kind && styles.chipOn,
@@ -194,16 +332,21 @@ export function LeaveReviewScreen() {
                 </Text>
               </Pressable>
             ))}
-            {lowStarKind === 'autre' ? (
-              <TextInput
-                style={styles.inputOneLine}
-                placeholder="Précise en une ligne…"
-                placeholderTextColor={colors.textMuted}
-                value={lowStarOther}
-                onChangeText={setLowStarOther}
-                maxLength={120}
-              />
-            ) : null}
+            {/* Champ libre « Autre » toujours visible : écrire sélectionne Autre. */}
+            <TextInput
+              selectionColor={colors.primary}
+              cursorColor={colors.primary}
+              style={styles.inputOneLine}
+              placeholder="Autre : précise en une ligne"
+              placeholderTextColor={colors.textMuted}
+              value={lowStarOther}
+              onChangeText={(t) => {
+                setLowStarOther(t);
+                if (t.trim()) setLowStarKind('autre');
+              }}
+              maxLength={120}
+              accessibilityLabel="Autre motif, en une ligne"
+            />
           </View>
         ) : null}
 
@@ -257,6 +400,8 @@ export function LeaveReviewScreen() {
           Commentaire sur la personne (optionnel)
         </Text>
         <TextInput
+          selectionColor={colors.primary}
+          cursorColor={colors.primary}
           style={styles.input}
           placeholder="Respect, ponctualité, discussion… Pas le resto."
           placeholderTextColor={colors.textMuted}
@@ -301,6 +446,8 @@ export function LeaveReviewScreen() {
 
         <Text style={styles.label}>Commentaire sur le lieu (optionnel)</Text>
         <TextInput
+          selectionColor={colors.primary}
+          cursorColor={colors.primary}
           style={styles.input}
           placeholder="Cuisine, bruit, accueil… Pas la personne."
           placeholderTextColor={colors.textMuted}
@@ -326,6 +473,11 @@ export function LeaveReviewScreen() {
 }
 
 const styles = StyleSheet.create({
+  photoHint: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: spacing.sm,
+  },
   scroll: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.xl, paddingBottom: spacing.xxxl },
   hero: { ...typography.hero, color: colors.text, marginBottom: spacing.sm },
@@ -336,7 +488,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   personBlock: {
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
@@ -356,6 +508,11 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontFamily: fonts.semiBold,
     marginBottom: spacing.sm,
+  },
+  personLink: {
+    color: colors.text,
+    fontFamily: fonts.semiBold,
+    textDecorationLine: 'underline',
   },
   personHint: {
     ...typography.caption,
@@ -382,9 +539,11 @@ const styles = StyleSheet.create({
   },
   starBtn: { padding: spacing.xs },
   star: { fontSize: 36, color: colors.border },
-  starOn: { color: colors.primary },
+  starOn: { color: colors.text },
   motiveBox: {
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.md,
     padding: spacing.md,
     marginBottom: spacing.lg,
@@ -398,7 +557,7 @@ const styles = StyleSheet.create({
   },
   chip: {
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.chipBorder,
     borderRadius: radius.full,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,

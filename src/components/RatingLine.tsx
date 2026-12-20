@@ -10,28 +10,59 @@ interface Props {
   /** When set, tapping opens reviews (caller handles nav). */
   onPress?: () => void;
   style?: object;
+  /**
+   * underPhoto: short line under the avatar — « 5,0 · 2 sorties »
+   * or « vient d’arriver » (no long Moment copy).
+   */
+  variant?: 'default' | 'underPhoto';
 }
 
-/** « 4,6 · 12 sorties » or new-user empty-state copy with branded « Chance ». */
-export function RatingLine({ userId, firstName, onPress, style }: Props) {
+/** « 4,6 · 12 sorties » or new-user empty-state copy with branded « Moment ». */
+export function RatingLine({
+  userId,
+  firstName,
+  onPress,
+  style,
+  variant = 'default',
+}: Props) {
   const { getRatingStats } = useChance();
   const stats = getRatingStats(userId);
   const isNew = stats.outingCount <= 0 || stats.average == null;
   const label = formatRatingLine(firstName, stats.average, stats.outingCount);
 
-  const content = isNew ? (
-    <Text style={[styles.text, styles.newText, style]} numberOfLines={2}>
-      {`${firstName} vient d’arriver. Donne-lui sa `}
-      <Text style={styles.chanceBrand}>Chance</Text>
-      {'.'}
-    </Text>
-  ) : (
-    <Text style={[styles.text, style]} numberOfLines={2}>
-      {`${formatRatingAverage(stats.average!)} · ${
-        stats.outingCount === 1 ? '1 sortie' : `${stats.outingCount} sorties`
-      }`}
-    </Text>
-  );
+  let content: React.ReactNode;
+  if (variant === 'underPhoto') {
+    content = (
+      <Text
+        style={[styles.underPhoto, isNew && styles.underPhotoNew, style]}
+        numberOfLines={2}
+      >
+        {isNew
+          ? 'vient d’arriver'
+          : `${formatRatingAverage(stats.average!)} · ${
+              stats.outingCount === 1
+                ? '1 moment'
+                : `${stats.outingCount} moments`
+            }`}
+      </Text>
+    );
+  } else if (isNew) {
+    content = (
+      <Text style={[styles.text, styles.newText, style]} numberOfLines={2}>
+        {`${firstName} vient d’arriver. Donne-lui son `}
+        <Text style={styles.chanceBrand}>Moment</Text>
+        {'.'}
+      </Text>
+    );
+  } else {
+    content = (
+      <Text style={[styles.text, style]} numberOfLines={2}>
+        {`${formatRatingAverage(stats.average!)} · ${
+          stats.outingCount === 1 ? '1 moment' : `${stats.outingCount} moments`
+        }`}
+      </Text>
+    );
+  }
 
   if (!onPress) return content;
 
@@ -40,7 +71,7 @@ export function RatingLine({ userId, firstName, onPress, style }: Props) {
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={isNew ? label : `Avis · ${label}`}
-      hitSlop={8}
+      hitSlop={12}
     >
       {content}
     </Pressable>
@@ -50,7 +81,7 @@ export function RatingLine({ userId, firstName, onPress, style }: Props) {
 const styles = StyleSheet.create({
   text: {
     ...typography.caption,
-    color: colors.primaryDark,
+    color: colors.text,
     fontFamily: fonts.semiBold,
     marginTop: 2,
   },
@@ -59,7 +90,19 @@ const styles = StyleSheet.create({
     fontFamily: fonts.medium,
   },
   chanceBrand: {
-    color: colors.primary,
-    fontFamily: fonts.bold,
+    color: colors.text,
+    fontFamily: fonts.brand,
+  },
+  underPhoto: {
+    ...typography.small,
+    color: colors.text,
+    fontFamily: fonts.semiBold,
+    textAlign: 'center',
+    marginTop: 6,
+    maxWidth: 72,
+  },
+  underPhotoNew: {
+    color: colors.textSecondary,
+    fontFamily: fonts.medium,
   },
 });

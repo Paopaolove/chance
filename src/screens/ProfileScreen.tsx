@@ -1,55 +1,130 @@
-import { useNavigation } from '@react-navigation/native';
+import { CompositeNavigationProp, RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { withAccount } from '../components/GuestGate';
+import { RedoMomentLink } from '../components/RedoMomentLink';
+import { isPartnerListing } from '../utils/partners';
+import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { ensureAndroidChannel } from '../utils/notifications';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OutingCard } from '../components/OutingCard';
+import { bookmarkedOutings } from '../utils/bookmarks';
+import { useMomentClock } from '../utils/useMomentClock';
 import { Avatar } from '../components/Avatar';
 import { Button } from '../components/Button';
+import { genderLabel } from '../components/GenderPills';
+import { GivenReviewSummary } from '../components/GivenReviewSummary';
+import {
+  MomentPhotoConsentCard,
+  OwnPastMoment,
+} from '../components/MomentPhotos';
 import { RatingLine } from '../components/RatingLine';
 import { useChance } from '../data/ChanceContext';
 import { mergeProfileTags } from '../data/interests';
 import { categoryLabels } from '../data/mockOutings';
 import { pricing } from '../data/pricing';
-import { RootStackParamList } from '../navigation/types';
-import { colors, fonts, radius, shadows, spacing, typography } from '../theme';
-import { planLabel } from '../utils/format';
+import { MainTabParamList, RootStackParamList } from '../navigation/types';
+import { colors, fonts, radius, spacing, typography } from '../theme';
+import {
+  dispoSlotCreatePrefill,
+  dispoSlotLabel,
+} from '../utils/dispo';
+import { formatOutingWhen, planLabel } from '../utils/format';
 import {
   hasFullPhotoAccess,
   isTrialActive,
   outingCreditsOf,
   trialDaysRemaining,
 } from '../utils/subscription';
-import { pickProfilePhoto } from '../utils/pickProfilePhoto';
+import { pickMomentPhoto, pickProfilePhoto } from '../utils/pickProfilePhoto';
+import { useOpenUserProfile } from '../utils/openUserProfile';
+import {
+  PARTNER_CULTURE_MAX_SAME_EVENING,
+  PARTNER_KIND_LABELS,
+  PARTNER_WARNINGS_BEFORE_CLOSE,
+  partnerAbsenceCounterForSelf,
+  formatTempCloseEndDate,
+  isPartnerTempClosed,
+  partnerTempCloseLabel,
+  PARTNER_TEMP_CLOSE_TITLE,
+  PARTNER_NOSHOW_BAN_AT,
+  PARTNER_NOSHOW_WINDOW_MONTHS,
+} from '../utils/partners';
+import { demoLabel, isDemoEnabled } from '../utils/devMode';
+import { markPresentReasonLabel } from '../utils/markPresent';
+import { refusalLabel } from '../utils/refusalLabels';
 
-type Nav = NativeStackNavigationProp<RootStackParamList>;
+type Nav = CompositeNavigationProp<
+  BottomTabNavigationProp<MainTabParamList, 'Profile'>,
+  NativeStackNavigationProp<RootStackParamList>
+>;
+type ProfileRoute = RouteProp<MainTabParamList, 'Profile'>;
 
-export function ProfileScreen() {
+export const ProfileScreen = withAccount(ProfileScreenInner, 'Profil');
+
+function ProfileScreenInner() {
   const navigation = useNavigation<Nav>();
+  const openProfile = useOpenUserProfile();
+  const route = useRoute<ProfileRoute>();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const rateSectionY = useRef(0);
+  const photosSectionY = useRef(0);
   const {
     state,
     getActiveOutingForUser,
+    refreshGuestSanctions,
     setPermissions,
-    resetDemo,
     updateProfile,
-    simulateOutingInMinutes,
-    simulateTrialEnd,
-    outgoingRequests,
-    incomingRequests,
-    getOutingById,
     getOutingsToRate,
-    completeOuting,
-    simulateLocalNotifications,
-    reportGuestNoShow,
-    reportHostNeverHonor,
-    reportHostNoShow,
-    simulateConfirmRace,
+    getMyRatedOutingPairs,
+    getCompletedOutingsMissingPresent,
+    getPresenceChecklist,
+    markGuestsPresentAndRate,
+    guestSelfPresent,
+    hasJokerAvailable,
+    getMyPastMoments,
+    getPendingMomentPhotoConsentsForMe,
+    canAddMomentPhoto,
+    addMomentPhoto,
+    deleteMomentPhoto,
+    respondMomentPhoto,
   } = useChance();
   const user = state.currentUser;
+  const bookmarkIds = user ? state.bookmarksByUser?.[user.id] ?? [] : [];
+  const savedStarts = state.outings
+    .filter((outing) => bookmarkIds.includes(outing.id))
+    .map((outing) => outing.startsAt);
+  const bookmarksNow = useMomentClock(savedStarts);
+  // 25/10 · Lot C : à l’accès au profil, priorité baissée / mention
+  // recalculées sur les 3 mois glissants (levée automatique).
+  useEffect(() => {
+    const unsub = navigation.addListener('focus', refreshGuestSanctions);
+    refreshGuestSanctions();
+    return unsub;
+  }, [navigation, refreshGuestSanctions]);
   const active = getActiveOutingForUser();
   const [busy, setBusy] = useState(false);
+  // « Marquer présent et noter » : liste à cocher (hôte), rien de pré-coché.
+  const [presenceOutingId, setPresenceOutingId] = useState<string | null>(null);
+  const [presenceChecked, setPresenceChecked] = useState<string[]>([]);
+
+  useEffect(() => {
+    const focus = route.params?.focusSection;
+    if (focus !== 'rate' && focus !== 'photos') return;
+    const t = setTimeout(() => {
+      const y = focus === 'photos' ? photosSectionY.current : rateSectionY.current;
+      scrollRef.current?.scrollTo({
+        y: Math.max(0, y - 24),
+        animated: true,
+      });
+      // Clear so a later rate_after tap can scroll again
+      navigation.setParams({ focusSection: undefined });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [route.params?.focusSection, navigation]);
 
   if (!user) {
     return (
@@ -65,8 +140,69 @@ export function ProfileScreen() {
     year: 'numeric',
   });
 
-  const profileIncomplete = !user.bio.trim() || !user.firstName.trim();
+  // Ce qu’on ne demande plus à l’entrée : rappel doux, jamais bloquant.
+  const missingItems: { key: string; label: string; hint: string }[] = [
+    !user.photoUri
+      ? {
+          key: 'photo',
+          label: 'Une photo',
+          hint: 'Pour qu’on te reconnaisse sur place.',
+        }
+      : null,
+    !user.phone?.trim()
+      ? {
+          key: 'phone',
+          label: 'Ton téléphone',
+          hint: 'Demandé avant ton premier moment.',
+        }
+      : null,
+    !user.gender
+      ? {
+          key: 'gender',
+          label: 'Ton genre',
+          hint: 'Utile pour les moments « Femmes uniquement ».',
+        }
+      : null,
+    !(user.interests?.length || user.customFilters?.length)
+      ? {
+          key: 'interests',
+          label: 'Tes centres d’intérêt',
+          hint: 'De quoi lancer la conversation.',
+        }
+      : null,
+    !user.bio.trim()
+      ? { key: 'bio', label: 'Une bio', hint: 'Deux lignes suffisent.' }
+      : null,
+  ].filter((x): x is { key: string; label: string; hint: string } => !!x);
+  const profileIncomplete = missingItems.length > 0;
+  const subParts = [
+    `${user.age} ans`,
+    genderLabel(user.gender, user.genderDetail),
+    user.neighborhood,
+  ].filter(Boolean);
   const displayTags = mergeProfileTags(user.interests, user.customFilters);
+
+  const savedMoments = bookmarkedOutings(state, bookmarksNow);
+  const pastMoments = getMyPastMoments();
+  const pendingConsents = getPendingMomentPhotoConsentsForMe();
+  const nextConsent = pendingConsents[0];
+
+  const onAddMomentPhoto = async (outingId: string) => {
+    const gate = canAddMomentPhoto(outingId);
+    if (!gate.ok) {
+      Alert.alert(
+        'Impossible',
+        gate.reason === 'limit'
+          ? 'Deux photos maximum par moment.'
+          : 'Les photos s’ajoutent seulement après un moment terminé, si tu y étais.',
+      );
+      return;
+    }
+    const uri = await pickMomentPhoto();
+    if (!uri) return;
+    const r = addMomentPhoto(outingId, uri);
+    if (!r.ok) Alert.alert('Impossible', 'La photo n’a pas pu être ajoutée.');
+  };
 
   const onPickPhoto = async () => {
     const uri = await pickProfilePhoto();
@@ -98,7 +234,7 @@ export function ProfileScreen() {
       if (status !== 'granted') {
         Alert.alert(
           'Localisation refusée',
-          'Sans localisation, Chance reste limité à Paris intramuros en liste classique.',
+          'Sans localisation, Moment reste limité à Paris intramuros en liste classique.',
         );
       }
     } finally {
@@ -106,41 +242,38 @@ export function ProfileScreen() {
     }
   };
 
-  const onReset = () => {
-    Alert.alert(
-      'Réinitialiser la démo ?',
-      'Tu reviendras au début de l’onboarding (slides → compte → téléphone → …).',
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Réinitialiser',
-          style: 'destructive',
-          onPress: () => resetDemo(),
-        },
-      ],
-    );
-  };
-
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.brand}>Chance</Text>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.content}>
+        <Text style={styles.brand}>Moment</Text>
         {user.banned ? (
           <View style={styles.banBanner}>
-            <Text style={styles.banTitle}>Compte suspendu (démo)</Text>
+            <Text style={styles.banTitle}>{demoLabel('Compte fermé (démo)')}</Text>
             <Text style={styles.banBody}>
-              {user.bannedReason ??
-                '2e no-show en tant qu’hôte — tu ne peux plus publier.'}
+              {demoLabel(
+                user.bannedReason ?? 'Tu ne peux plus publier de moment.',
+              )}
+            </Text>
+          </View>
+        ) : isPartnerTempClosed(user) && user.partnerTempCloseUntil ? (
+          // 01/11 · Lot 41 : 4 absences lieu retenues / 12 mois → fermeture 1 mois, partout.
+          <View style={styles.banBanner} accessibilityLabel={partnerTempCloseLabel(user.partnerTempCloseUntil)}>
+            <Text style={styles.banTitle}>{PARTNER_TEMP_CLOSE_TITLE}</Text>
+            <Text style={styles.banBody}>
+              {`Jusqu’au ${formatTempCloseEndDate(user.partnerTempCloseUntil)}. ${PARTNER_NOSHOW_BAN_AT} absences en ${PARTNER_NOSHOW_WINDOW_MONTHS} mois sur des moments lieu. Après cette date, une nouvelle absence sur un moment lieu ferme le compte.`}
             </Text>
           </View>
         ) : (user.hostNoShowCount ?? 0) === 1 ||
           (user.hostPublishStrikeCount ?? 0) === 1 ? (
+          // 25/10 soir : barème hôte « Pas venu » rétabli (distinct de la publication jamais honorée).
           <View style={styles.warnBanner}>
             <Text style={styles.warnTitle}>Avertissement</Text>
             <Text style={styles.warnBody}>
-              {(user.hostNoShowCount ?? 0) === 1
-                ? '1er no-show hôte. Un 2e entraînera un ban (démo).'
-                : '1er avertissement publication jamais honorée. Un 2e = ban (démo).'}
+              {demoLabel(
+                (user.hostNoShowCount ?? 0) === 1
+                  ? '1re absence d’hôte retenue. Une 2e = compte fermé (démo).'
+                  : '1er avertissement publication jamais honorée. Un 2e = compte fermé (démo).',
+              )}
             </Text>
           </View>
         ) : null}
@@ -148,19 +281,36 @@ export function ProfileScreen() {
           <View style={styles.warnBanner}>
             <Text style={styles.warnTitle}>Priorité baissée</Text>
             <Text style={styles.warnBody}>
-              {user.profileMention ??
-                'Ghost après confirmation — priorité réduite dans les files hôte.'}
-            </Text>
-          </View>
-        ) : (user.guestNoShowCount ?? 0) === 1 ? (
-          <View style={styles.warnBanner}>
-            <Text style={styles.warnTitle}>Caution perdue (ghost)</Text>
-            <Text style={styles.warnBody}>
-              1er ghost après confirmation. Un 2e baisse ta priorité + mention
-              profil.
+              {demoLabel(
+                user.profileMention ??
+                  'Absence après confirmation — priorité réduite dans les files hôte.',
+              )}
             </Text>
           </View>
         ) : null}
+        {(() => {
+          // 31/10 · Lot 39 : compteur lieu privé (l’intéressé seul), « N sur 4 ».
+          const line = partnerAbsenceCounterForSelf(
+            user.id,
+            user.id,
+            state.partnerNoShowLog?.[user.id],
+            Date.now(),
+            // Lot 42 : mois de fermeture temporaire fini → « 1 sur 1 ».
+            user.partnerTempCloseUntil,
+          );
+          return line && !user.banned ? (
+            <Text style={styles.partnerAbsenceLine} accessibilityLabel={line}>
+              {line}
+            </Text>
+          ) : null;
+        })()}
+        <View style={styles.jokerBanner}>
+          <Text style={styles.jokerText}>
+            {hasJokerAvailable()
+              ? 'Joker du mois disponible (Europe/Paris).'
+              : 'Joker déjà utilisé ce mois (Europe/Paris).'}
+          </Text>
+        </View>
         <View style={styles.hero}>
           <Pressable onPress={onPickPhoto} accessibilityLabel="Photo de profil">
             <Avatar
@@ -187,25 +337,37 @@ export function ProfileScreen() {
             }
           />
           <Text style={styles.ratingRespectNote}>
-            Les notes parlent du respect en sortie, pas d’un crush.
+            Les notes parlent du respect pendant un moment, pas d’un crush. « X moments »
+            = moments honorés, pas le nombre d’avis.
           </Text>
           <Text style={styles.sub}>
-            {user.age} ans · {user.gender} · {user.neighborhood}
+            {subParts.join(' · ')}
           </Text>
         </View>
 
         {profileIncomplete ? (
-          <Pressable
-            style={styles.ctaCard}
-            onPress={() => navigation.navigate('EditProfile')}
-          >
+          <View style={styles.ctaCard}>
             <Text style={styles.ctaTitle}>Complète ton profil</Text>
             <Text style={styles.ctaBody}>
-              Bio et centres d’intérêt aident les autres à te connaître avant
-              une sortie.
+              Rien d’obligatoire tout de suite. Ça aide les autres à te
+              connaître avant un moment.
             </Text>
-            <Text style={styles.ctaLink}>Compléter →</Text>
-          </Pressable>
+            {missingItems.map((item, i) => (
+              <Pressable
+                key={item.key}
+                style={[styles.missingRow, i > 0 && styles.missingRowBorder]}
+                onPress={() => navigation.navigate('EditProfile')}
+                accessibilityRole="button"
+                accessibilityLabel={`Ajouter : ${item.label}`}
+              >
+                <View style={styles.missingText}>
+                  <Text style={styles.missingLabel}>{item.label}</Text>
+                  <Text style={styles.missingHint}>{item.hint}</Text>
+                </View>
+                <Text style={styles.ctaLink}>Ajouter</Text>
+              </Pressable>
+            ))}
+          </View>
         ) : null}
 
         <View style={styles.card}>
@@ -248,15 +410,72 @@ export function ProfileScreen() {
           )}
         </View>
 
+        <View style={styles.pastSection}>
+          <Text style={styles.pastTitle}>Mes signets</Text>
+          <Text style={styles.pastHint}>
+            Pour toi seulement. Aucune demande, aucune place réservée, personne prévenu.
+          </Text>
+          {savedMoments.length ? savedMoments.map((outing) => (
+            <OutingCard
+              key={outing.id}
+              outing={outing}
+              onPress={() => navigation.navigate('OutingDetail', { outingId: outing.id })}
+            />
+          )) : (
+            <Text style={styles.cardHint}>Aucun moment à afficher dans tes signets.</Text>
+          )}
+        </View>
+
+        <View
+          onLayout={(e) => {
+            photosSectionY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          {nextConsent ? (
+            <MomentPhotoConsentCard
+              photo={nextConsent.photo}
+              outing={nextConsent.outing}
+              remaining={pendingConsents.length - 1}
+              onAccept={() => respondMomentPhoto(nextConsent.photo.id, 'accepted')}
+              onDecline={() => respondMomentPhoto(nextConsent.photo.id, 'declined')}
+            />
+          ) : null}
+          {pastMoments.length ? (
+            <View style={styles.pastSection}>
+              <Text style={styles.pastTitle}>Moments passés</Text>
+              <Text style={styles.pastHint}>
+                Une photo apparaît sur vos profils quand toute la table est
+                d’accord.
+              </Text>
+              {pastMoments.map((m) => {
+                const myCount = m.photos.filter((p) => p.mine).length;
+                return (
+                  <OwnPastMoment
+                    key={m.outing.id}
+                    outing={m.outing}
+                    photos={m.photos}
+                    myPhotoCount={myCount}
+                    canAdd={canAddMomentPhoto(m.outing.id).ok}
+                    onAdd={() => void onAddMomentPhoto(m.outing.id)}
+                    onDelete={(id) => deleteMomentPhoto(id)}
+                    onWithdraw={(id) => respondMomentPhoto(id, 'declined')}
+                    depositLoss={m.depositLoss}
+                  />
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+
         <View style={styles.card}>
-          <Text style={styles.cardLabel}>Dispo ce soir</Text>
+          <Text style={styles.cardLabel}>Dispo</Text>
           <Text style={styles.cardValue}>
-            {user.dispoSoir ? 'Activée · expire à minuit' : 'Désactivée'}
+            {user.dispoSoir ? 'Activée' : 'Désactivée'}
           </Text>
           {user.dispoSoir ? (
             <Text style={styles.cardHint}>
               {[
-                user.dispoSlot,
+                dispoSlotLabel(user.dispoSlot) || user.dispoSlot,
                 user.dispoNeighborhood ?? user.neighborhood,
                 user.dispoBudgetMax != null
                   ? `≤ ${user.dispoBudgetMax} €`
@@ -288,13 +507,14 @@ export function ProfileScreen() {
               title="Créer une annonce"
               variant="secondary"
               onPress={() => {
-                const slot = user.dispoSlot ?? '19:30';
+                const slot = user.dispoSlot ?? 'soir';
                 const cats = user.dispoCategories ?? [];
                 const primary = (
                   cats.includes('autre')
                     ? 'autre'
                     : (cats[0] ?? 'restaurant')
                 );
+                const slotPrefill = dispoSlotCreatePrefill(slot);
                 navigation.navigate('MainTabs', {
                   screen: 'Create',
                   params: {
@@ -306,11 +526,10 @@ export function ProfileScreen() {
                         : undefined,
                     neighborhood:
                       user.dispoNeighborhood ?? user.neighborhood,
-                    budgetMaxEuros: user.dispoBudgetMax ?? 25,
                     topic: user.dispoTopic,
                     excludedTopics: user.dispoExclusions?.join(', '),
-                    timeLabel: slot === 'flexible' ? '19:30' : slot,
-                    flexibleSlot: slot === 'flexible',
+                    timeLabel: slotPrefill.timeLabel,
+                    dateOffsetDays: slotPrefill.dateOffsetDays,
                   },
                 });
               }}
@@ -319,19 +538,134 @@ export function ProfileScreen() {
           ) : null}
         </View>
 
+        <View style={[styles.card, styles.partnerCard]}>
+          <Text style={styles.cardLabel}>Espace lieu</Text>
+          {(() => {
+            const st = user.partnerStatus ?? 'none';
+            if (st === 'pending') {
+              return (
+                <>
+                  <Text style={styles.cardValue}>Demande envoyée</Text>
+                  <Text style={styles.cardHint}>
+                    {user.partnerVenueName ?? 'Ton lieu'}
+                    {user.partnerKind
+                      ? ` · ${PARTNER_KIND_LABELS[user.partnerKind]}`
+                      : ''}
+                    {user.partnerNeighborhood
+                      ? ` · ${user.partnerNeighborhood}`
+                      : ''}
+                  </Text>
+                  <Text style={styles.cardHint}>
+                    L’équipe Moment vérifie ton lieu. Tu restes particulier en
+                    attendant.
+                  </Text>
+                </>
+              );
+            }
+            if (st === 'active') {
+              const warnings = user.partnerWarnings ?? 0;
+              return (
+                <>
+                  <Text style={styles.cardValue}>
+                    {user.partnerVenueName ?? 'Ton lieu'} · Partenaire
+                  </Text>
+                  <Text style={styles.cardHint}>
+                    {[
+                      user.partnerKind
+                        ? PARTNER_KIND_LABELS[user.partnerKind]
+                        : null,
+                      user.partnerNeighborhood,
+                      user.partnerPhone,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                  {user.partnerPhrase ? (
+                    <Text style={styles.cardHint}>« {user.partnerPhrase} »</Text>
+                  ) : null}
+                  <Text style={styles.cardHint}>
+                    {user.partnerKind === 'culture'
+                      ? `Places offertes : 2 par invitation, max ${PARTNER_CULTURE_MAX_SAME_EVENING} invitations le même soir.`
+                      : 'Offre : un geste et/ou une remise, 1 annonce active, 1–3 places.'}
+                  </Text>
+                  <Text style={styles.cardHint}>
+                    Avertissements : {warnings}/{PARTNER_WARNINGS_BEFORE_CLOSE}
+                    {warnings > 0
+                      ? ' — au prochain désistement du lieu, le compte partenaire est fermé.'
+                      : ''}
+                  </Text>
+                  {user.partnerPinned ? (
+                    <Text style={styles.cardHint}>
+                      {demoLabel('Remontée en tête active (démo).')}
+                    </Text>
+                  ) : null}
+                </>
+              );
+            }
+            if (st === 'closed') {
+              return (
+                <>
+                  <Text style={[styles.cardValue, { color: colors.danger }]}>
+                    Compte partenaire fermé
+                  </Text>
+                  <Text style={styles.cardHint}>
+                    {user.partnerVenueName ?? 'Le lieu'} a eu 2 avertissements
+                    (moments annulés ou non honorés). Publication en tant que
+                    lieu bloquée.
+                  </Text>
+                </>
+              );
+            }
+            return (
+              <>
+                <Text style={styles.cardValue}>
+                  {st === 'refused'
+                    ? 'Demande non validée'
+                    : 'Tu as un resto, un bar ou un lieu culturel ?'}
+                </Text>
+                <Text style={styles.cardHint}>
+                  {st === 'refused'
+                    ? 'L’équipe Moment n’a pas validé la demande — tu restes particulier. Tu peux renvoyer une fiche.'
+                    : 'Invite des gens chez toi : un geste, une remise ou des places offertes. 0 % de commission.'}
+                </Text>
+                <Button
+                  title="Je représente un lieu"
+                  variant="secondary"
+                  onPress={() => navigation.navigate('PartnerApply')}
+                  style={{ marginTop: spacing.md }}
+                />
+              </>
+            );
+          })()}
+          <Text style={[styles.cardHint, { marginTop: spacing.md }]}>
+            Bientôt : forfait lieu 29 €/mois = 2 remontées en tête du fil. Rien
+            à payer pour l’instant.
+          </Text>
+        </View>
+
         <View style={styles.card}>
           <Text style={styles.cardLabel}>Compte</Text>
           <Text style={styles.cardValue}>
-            {user.authProvider === 'apple'
-              ? 'Apple'
-              : user.authProvider === 'google'
-                ? 'Google'
-                : 'E-mail'}
+            {demoLabel(
+              user.authProvider === 'apple'
+                ? 'Apple (démo)'
+                : user.authProvider === 'google'
+                  ? 'Google (démo)'
+                  : 'E-mail (démo)',
+            )}
           </Text>
+          {/* 25/10 · Lot C : mention démo, développement seulement. */}
+          {isDemoEnabled() ? (
+            <Text style={styles.cardHint}>
+              Pas de vraie authentification — connexion simulée locale.
+            </Text>
+          ) : null}
           {user.email ? (
             <Text style={styles.cardHint}>{user.email}</Text>
           ) : null}
-          <Text style={styles.cardHint}>Tél. {user.phone}</Text>
+          <Text style={styles.cardHint}>
+            {user.phone?.trim() ? `Tél. ${user.phone}` : 'Tél. pas encore renseigné'}
+          </Text>
           {user.gender === 'femme' && user.womenOnlyPreference ? (
             <Text style={styles.cardHint}>Préférence : Femmes uniquement</Text>
           ) : null}
@@ -357,35 +691,6 @@ export function ProfileScreen() {
             Pas de notif pour chaque annonce du fil. Fallback : bandeau + Alert
             si push indisponible.
           </Text>
-          <Button
-            title="Démo · simuler les notifs prioritaires"
-            variant="ghost"
-            loading={busy}
-            onPress={async () => {
-              setBusy(true);
-              try {
-                const result = await simulateLocalNotifications('sortie démo');
-                if (!result.ok) {
-                  Alert.alert(
-                    'Notifications',
-                    result.reason === 'permission_denied'
-                      ? 'Autorise d’abord les notifications.'
-                      : result.reason,
-                  );
-                  return;
-                }
-                Alert.alert(
-                  'Démo',
-                  result.pushOk
-                    ? 'Notifs prioritaires programmées (~1–17 s).'
-                    : 'Push partiel — bandeaux in-app si besoin.',
-                );
-              } finally {
-                setBusy(false);
-              }
-            }}
-            style={{ marginTop: spacing.sm }}
-          />
         </View>
 
         <View style={styles.card}>
@@ -424,7 +729,7 @@ export function ProfileScreen() {
           ) : null}
           {user.plan === 'essentiel' ? (
             <Text style={styles.cardHint}>
-              {outingCreditsOf(user)} / 4 sorties restantes
+              {outingCreditsOf(user)} / 4 moments restants
               {user.planInterval === 'year'
                 ? ' · annuel'
                 : user.planInterval === 'month'
@@ -434,7 +739,7 @@ export function ProfileScreen() {
           ) : null}
           {user.plan === 'illimite' ? (
             <Text style={styles.cardHint}>
-              Sorties illimitées
+              Moments illimités
               {user.planInterval === 'year'
                 ? ' · annuel'
                 : user.planInterval === 'month'
@@ -445,8 +750,8 @@ export function ProfileScreen() {
           {user.plan === 'payg' ? (
             <Text style={styles.cardHint}>
               {outingCreditsOf(user) > 0
-                ? `${outingCreditsOf(user)} sortie(s) créditée(s)`
-                : 'Aucune sortie créditée — rachète pour confirmer'}
+                ? `${outingCreditsOf(user)} moment(s) crédité(s)`
+                : 'Aucun moment crédité — rachète pour confirmer'}
             </Text>
           ) : null}
           <Button
@@ -454,31 +759,6 @@ export function ProfileScreen() {
             variant="secondary"
             onPress={() => navigation.navigate('Paywall')}
             style={{ marginTop: spacing.md }}
-          />
-          <Button
-            title="Simuler fin d’essai (J+30)"
-            variant="ghost"
-            onPress={() => {
-              Alert.alert(
-                'Simuler fin d’essai ?',
-                'Ton essai passera à expiré. Confirmer une place ouvrira le paywall.',
-                [
-                  { text: 'Annuler', style: 'cancel' },
-                  {
-                    text: 'Simuler',
-                    style: 'destructive',
-                    onPress: () => {
-                      simulateTrialEnd();
-                      Alert.alert(
-                        'Essai terminé (démo)',
-                        'Choisis une formule pour confirmer une place.',
-                      );
-                    },
-                  },
-                ],
-              );
-            }}
-            style={{ marginTop: spacing.sm }}
           />
         </View>
 
@@ -516,285 +796,312 @@ export function ProfileScreen() {
         </View>
 
 
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Mes sorties à noter</Text>
+        <View
+          style={styles.card}
+          onLayout={(e) => {
+            rateSectionY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <Text style={styles.cardLabel}>Mes moments</Text>
           <Text style={styles.cardHint}>
-            Après une sortie terminée, note la personne et le lieu
-            séparément (commentaires optionnels).
+            Après un moment terminé, note la personne et le lieu
+            séparément (commentaires optionnels). Une fois notée, elle
+            passe dans Passées.
           </Text>
           {(() => {
             const toRate = getOutingsToRate();
-            const confirmed = [
-              ...outgoingRequests.filter((r) => r.status === 'confirmed'),
-              ...incomingRequests.filter((r) => r.status === 'confirmed'),
-            ];
-            if (!toRate.length && !confirmed.length) {
+            const rated = getMyRatedOutingPairs();
+            // « Marquer présent et noter » : hôte et invité (18/10, présence croisée).
+            const missingPresent = getCompletedOutingsMissingPresent();
+            if (!toRate.length && !rated.length && !missingPresent.length) {
               return (
                 <Text style={[styles.cardHint, { marginTop: spacing.sm }]}>
-                  Aucune sortie à noter pour l’instant.
+                  Aucun moment pour l’instant.
                 </Text>
               );
             }
             return (
               <>
-                {toRate.map((item) => (
-                  <View key={`${item.outing.id}-${item.toUserId}`} style={{ marginTop: spacing.md }}>
-                    <Text style={styles.cardValue}>{item.outing.title}</Text>
-                    <Text style={styles.cardHint}>Noter {item.toUserName}</Text>
-                    <Button
-                      title="Noter la sortie"
-                      variant="secondary"
-                      onPress={() =>
-                        navigation.navigate('LeaveReview', {
-                          outingId: item.outing.id,
-                          toUserId: item.toUserId,
-                          toUserName: item.toUserName,
-                        })
-                      }
-                      style={{ marginTop: spacing.sm }}
-                    />
-                  </View>
-                ))}
-                {confirmed
-                  .filter((r) => {
-                    const o = getOutingById(r.outingId);
-                    return o && o.status !== 'completed';
-                  })
-                  .map((r) => {
-                    const o = getOutingById(r.outingId)!;
-                    return (
-                      <View key={`sim-${r.id}`} style={{ marginTop: spacing.md }}>
-                        <Text style={styles.cardValue}>{o.title}</Text>
+                {toRate.length || missingPresent.length ? (
+                  <>
+                    <Text style={styles.sortieSection}>À noter</Text>
+                    {toRate.map((item) => (
+                      <View
+                        key={`${item.outing.id}-${item.toUserId}`}
+                        style={{ marginTop: spacing.md }}
+                      >
+                        <Text style={styles.cardValue}>{item.outing.title}</Text>
+                        <Pressable
+                          onPress={() => openProfile(item.toUserId)}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Voir le profil de ${item.toUserName}`}
+                          style={styles.personLinkRow}
+                        >
+                          <Avatar
+                            name={item.toUserName}
+                            seed={item.toUserId}
+                            size={28}
+                          />
+                          <Text style={styles.cardHint}>
+                            Noter{' '}
+                            <Text style={styles.personLinkText}>
+                              {item.toUserName}
+                            </Text>
+                          </Text>
+                        </Pressable>
                         <Button
-                          title="Simuler sortie terminée"
-                          variant="ghost"
-                          onPress={() => {
-                            completeOuting(o.id);
-                            Alert.alert(
-                              'Sortie terminée',
-                              'Tu peux maintenant noter ton binôme ci-dessus.',
-                            );
-                          }}
+                          title="Noter le moment"
+                          variant="secondary"
+                          onPress={() =>
+                            navigation.navigate('LeaveReview', {
+                              outingId: item.outing.id,
+                              toUserId: item.toUserId,
+                              toUserName: item.toUserName,
+                            })
+                          }
                           style={{ marginTop: spacing.sm }}
                         />
                       </View>
-                    );
-                  })}
+                    ))}
+                    {missingPresent.map((item) => (
+                      <View
+                        key={`missing-${item.outing.id}`}
+                        style={{ marginTop: spacing.md }}
+                      >
+                        <Text style={styles.cardValue}>{item.outing.title}</Text>
+                        <Text style={styles.cardHint}>
+                          {item.requestId
+                            ? 'Moment terminé — ta présence n’est pas encore confirmée.'
+                            : 'Moment terminé — personne n’est marquée présente.'}
+                        </Text>
+                        {item.requestId && isPartnerListing(item.outing) ? (
+                          // 25/10 soir · Partenaire calé The Fork : la présence vient de la liste
+                          // du lieu (ou du silence à H+6), jamais d’un pointage de l’invité.
+                          <Text style={styles.cardHint}>
+                            Le lieu pointe la table 30 min après l’heure. Rien coché à 6 h : caution rendue.
+                          </Text>
+                        ) : isPartnerListing(item.outing) ? (
+                          // Débug audit 36 : lieu-hôte → la liste de H+30 sur l’écran du moment,
+                          // pas de pointage ici.
+                          <Text style={styles.cardHint}>
+                            Ta liste se valide sur l’écran du moment, 30 min après l’heure. Rien coché à 6 h : cautions rendues.
+                          </Text>
+                        ) : item.requestId ? (
+                          // Invité : « Je suis présent », puis note de l’hôte.
+                          <Button
+                            title="Marquer présent et noter"
+                            variant="secondary"
+                            onPress={() => {
+                              const requestId = item.requestId!;
+                              const res = guestSelfPresent(requestId);
+                              if (!res.ok) {
+                                Alert.alert(
+                                  'Présence non enregistrée',
+                                  refusalLabel(res.reason, 'presence'),
+                                );
+                                return;
+                              }
+                              navigation.navigate('LeaveReview', {
+                                outingId: item.outing.id,
+                                toUserId: item.rateTarget.toUserId,
+                                toUserName: item.rateTarget.toUserName,
+                              });
+                            }}
+                            style={{ marginTop: spacing.sm }}
+                          />
+                        ) : presenceOutingId !== item.outing.id ? (
+                          <Button
+                            title="Marquer présent et noter"
+                            variant="secondary"
+                            onPress={() => {
+                              const list = getPresenceChecklist(item.outing.id);
+                              if (!list.ok) {
+                                Alert.alert(
+                                  'Présence non enregistrée',
+                                  markPresentReasonLabel(list.reason),
+                                );
+                                return;
+                              }
+                              setPresenceChecked([]); // rien de pré-coché
+                              setPresenceOutingId(item.outing.id);
+                            }}
+                            style={{ marginTop: spacing.sm }}
+                          />
+                        ) : (
+                          (() => {
+                            const list = getPresenceChecklist(item.outing.id);
+                            const candidates = list.ok ? list.candidates : [];
+                            return (
+                              <View style={{ marginTop: spacing.sm }}>
+                                <Text style={styles.cardHint}>
+                                  Coche les invités qui étaient là. Les autres
+                                  restent sans présence (« Pas venu » possible
+                                  jusqu’à 6 h après le début).
+                                </Text>
+                                {candidates.map((c) => {
+                                  const on = presenceChecked.includes(c.requestId);
+                                  return (
+                                    <Pressable
+                                      key={c.requestId}
+                                      onPress={() =>
+                                        setPresenceChecked((prev) =>
+                                          on
+                                            ? prev.filter((x) => x !== c.requestId)
+                                            : [...prev, c.requestId],
+                                        )
+                                      }
+                                      accessibilityRole="checkbox"
+                                      accessibilityState={{ checked: on }}
+                                      style={[
+                                        styles.presenceRow,
+                                        on && styles.presenceRowOn,
+                                      ]}
+                                    >
+                                      <Text style={styles.cardValue}>{c.userName}</Text>
+                                      <Text style={styles.cardHint}>
+                                        {on ? 'Était là' : 'Non coché'}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                                <Button
+                                  title="Valider la présence et noter"
+                                  variant="secondary"
+                                  disabled={!presenceChecked.length}
+                                  onPress={() => {
+                                    const marked = markGuestsPresentAndRate(
+                                      item.outing.id,
+                                      presenceChecked,
+                                    );
+                                    if (!marked.ok) {
+                                      Alert.alert(
+                                        'Présence non enregistrée',
+                                        markPresentReasonLabel(marked.reason),
+                                      );
+                                      return;
+                                    }
+                                    setPresenceOutingId(null);
+                                    setPresenceChecked([]);
+                                    const { toUserId, toUserName } = marked.rateTarget;
+                                    // Defer so MARK_GUESTS_PRESENT is committed before LeaveReview gates.
+                                    setTimeout(() => {
+                                      navigation.navigate('LeaveReview', {
+                                        outingId: item.outing.id,
+                                        toUserId,
+                                        toUserName,
+                                      });
+                                    }, 0);
+                                  }}
+                                  style={{ marginTop: spacing.sm }}
+                                />
+                              </View>
+                            );
+                          })()
+                        )}
+                      </View>
+                    ))}
+                  </>
+                ) : null}
+                {rated.length ? (
+                  <>
+                    <Text style={styles.sortieSection}>Passées</Text>
+                    {rated.map((item) => (
+                      <View
+                        key={`rated-${item.outing.id}-${item.toUserId}`}
+                        style={{ marginTop: spacing.md }}
+                      >
+                        <Text style={styles.cardValue}>{item.outing.title}</Text>
+                        <Text style={styles.cardHint}>
+                          {formatOutingWhen(item.outing.startsAt)} ·{' '}
+                          {item.outing.venueName || item.outing.neighborhood}
+                        </Text>
+                        <Pressable
+                          onPress={() => openProfile(item.toUserId)}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Voir le profil de ${item.toUserName}`}
+                          style={styles.personLinkRow}
+                        >
+                          <Avatar
+                            name={item.toUserName}
+                            seed={item.toUserId}
+                            size={28}
+                          />
+                          <Text style={styles.cardHint}>
+                            avec{' '}
+                            <Text style={styles.personLinkText}>
+                              {item.toUserName}
+                            </Text>
+                          </Text>
+                        </Pressable>
+                        <GivenReviewSummary
+                          review={item.review}
+                          onPressVoirAvis={() =>
+                            navigation.navigate('Reviews', {
+                              userId: item.toUserId,
+                              userName: item.toUserName,
+                            })
+                          }
+                        />
+                        {!(
+                          isPartnerListing(item.outing) &&
+                          item.outing.hostId === item.toUserId
+                        ) ? (
+                          <RedoMomentLink
+                            userId={item.toUserId}
+                            firstName={item.toUserName}
+                            compact
+                          />
+                        ) : null}
+                      </View>
+                    ))}
+                  </>
+                ) : null}
               </>
             );
           })()}
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Démo QA · chat</Text>
-          <Text style={styles.cardHint}>
-            Aussi via 5 taps sur le logo Chance (menu Démo caché). « Simuler
-            J−50 min » place une sortie confirmée dans ~50 min pour déverrouiller
-            le chat sans attendre.
+        {/* Lot D 25/10 : note démo, développement seulement (masquée hors __DEV__). */}
+        {isDemoEnabled() ? (
+          <Text style={styles.demoNote}>
+            Mode démo local — pas de Stripe ni Supabase pour l’instant. Outils QA : 5 taps sur le logo Moment.
           </Text>
-          {(() => {
-            const confirmed = [
-              ...outgoingRequests.filter((r) => r.status === 'confirmed'),
-              ...incomingRequests.filter((r) => r.status === 'confirmed'),
-            ];
-            const seen = new Set<string>();
-            const items = confirmed.filter((r) => {
-              if (seen.has(r.outingId)) return false;
-              seen.add(r.outingId);
-              return true;
-            });
-            if (!items.length) {
-              return (
-                <Text style={[styles.cardHint, { marginTop: spacing.sm }]}>
-                  Aucune sortie confirmée pour l’instant.
-                </Text>
-              );
-            }
-            return items.map((r) => {
-              const o = getOutingById(r.outingId);
-              if (!o) return null;
-              return (
-                <View key={r.outingId} style={{ marginTop: spacing.md }}>
-                  <Text style={styles.cardValue}>{o.title}</Text>
-                  <Button
-                    title="Simuler J−50 min"
-                    variant="secondary"
-                    onPress={() => {
-                      simulateOutingInMinutes(o.id, 50);
-                      Alert.alert(
-                        'Démo',
-                        `« ${o.title} » est maintenant dans ~50 min. Ouvre le chat depuis Demandes.`,
-                      );
-                    }}
-                    style={{ marginTop: spacing.sm }}
-                  />
-                  <Button
-                    title="Ouvrir le chat"
-                    variant="ghost"
-                    onPress={() =>
-                      navigation.navigate('ChatPlaceholder', {
-                        outingId: o.id,
-                        requestId: r.id,
-                      })
-                    }
-                    style={{ marginTop: spacing.sm }}
-                  />
-                </View>
-              );
-            });
-          })()}
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Démo QA · cas limites</Text>
-          <Text style={styles.cardHint}>
-            Ghost invité, publication jamais honorée, course 2 confirmations,
-            no-show hôte (1er/2e).
-          </Text>
-          <Button
-            title="Simuler mon ghost (caution perdue)"
-            variant="ghost"
-            onPress={() => {
-              const req = outgoingRequests.find((r) => r.status === 'confirmed');
-              if (!req) {
-                Alert.alert(
-                  'Démo',
-                  'Il faut une place confirmée (outgoing) pour simuler un ghost.',
-                );
-                return;
-              }
-              const r = reportGuestNoShow(req.id);
-              if (!r.ok) Alert.alert('Impossible', r.reason);
-              else
-                Alert.alert(
-                  r.lowerPriority ? 'Priorité baissée' : 'Caution perdue',
-                  r.lowerPriority
-                    ? '2e ghost — priorité baissée + mention profil.'
-                    : '1er ghost — caution non remboursée.',
-                );
-            }}
-            style={{ marginTop: spacing.sm }}
-          />
-          <Button
-            title="Signaler ghost d’un invité"
-            variant="ghost"
-            onPress={() => {
-              const req = incomingRequests.find((r) => r.status === 'confirmed');
-              if (!req) {
-                Alert.alert('Démo', 'Aucun invité confirmé sur tes sorties.');
-                return;
-              }
-              const r = reportGuestNoShow(req.id);
-              if (!r.ok) Alert.alert('Impossible', r.reason);
-              else
-                Alert.alert(
-                  'Ghost invité',
-                  r.lowerPriority
-                    ? '2e — priorité baissée pour cet invité.'
-                    : 'Caution de l’invité perdue (mock).',
-                );
-            }}
-            style={{ marginTop: spacing.sm }}
-          />
-          <Button
-            title="Publication jamais honorée (1er/2e)"
-            variant="ghost"
-            onPress={() => {
-              const o =
-                getActiveOutingForUser() ??
-                (() => {
-                  const r = [
-                    ...outgoingRequests,
-                    ...incomingRequests,
-                  ].find((x) => x.status === 'confirmed');
-                  return r ? getOutingById(r.outingId) : undefined;
-                })();
-              if (!o) {
-                Alert.alert('Démo', 'Aucune sortie active / confirmée.');
-                return;
-              }
-              const r = reportHostNeverHonor(o.id);
-              if (!r.ok) Alert.alert('Impossible', r.reason);
-              else
-                Alert.alert(
-                  r.banned ? 'Compte suspendu' : 'Avertissement',
-                  r.banned
-                    ? '2e publication jamais honorée — ban.'
-                    : '1er avertissement — cautions remboursées.',
-                );
-            }}
-            style={{ marginTop: spacing.sm }}
-          />
-          <Button
-            title="Course 2 confirmations (1er timestamp)"
-            variant="ghost"
-            onPress={() => {
-              const o =
-                getActiveOutingForUser() ??
-                state.outings.find(
-                  (x) => x.status === 'open' || x.status === 'full',
-                );
-              if (!o) {
-                Alert.alert('Démo', 'Aucune sortie ouverte.');
-                return;
-              }
-              const r = simulateConfirmRace(o.id);
-              if (!r.ok) Alert.alert('Impossible', r.reason);
-              else
-                Alert.alert(
-                  'Course',
-                  `Gagnant ${r.winnerRequestId.slice(0, 12)}… — perdant expiré.`,
-                );
-            }}
-            style={{ marginTop: spacing.sm }}
-          />
-          <Button
-            title="No-show hôte sur moi (1er/2e)"
-            variant="ghost"
-            onPress={() => {
-              const o = getActiveOutingForUser();
-              if (!o) {
-                Alert.alert(
-                  'Démo',
-                  'Publie / ouvre une sortie (hôte) pour enchaîner les strikes.',
-                );
-                return;
-              }
-              const r = reportHostNoShow(o.id);
-              if (!r.ok) Alert.alert('Impossible', r.reason);
-              else
-                Alert.alert(
-                  r.banned ? 'Compte suspendu' : 'Avertissement',
-                  r.banned
-                    ? '2e no-show hôte — ban + cautions remboursées.'
-                    : '1er no-show — warning + note auto + cautions remboursées.',
-                );
-            }}
-            style={{ marginTop: spacing.sm }}
-          />
-        </View>
-
-        <Button
-          title="Réinitialiser la démo"
-          variant="ghost"
-          onPress={onReset}
-          style={{ marginTop: spacing.md }}
-        />
-
-        <Text style={styles.demoNote}>
-          Mode démo local — pas de Stripe ni Supabase pour l’instant.
-        </Text>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  personLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+    alignSelf: 'flex-start',
+  },
+  personLinkText: {
+    color: colors.text,
+    fontFamily: fonts.semiBold,
+  },
   safe: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { padding: spacing.xl, paddingBottom: spacing.xxxl },
+  jokerBanner: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  jokerText: { ...typography.caption, color: colors.text, fontFamily: fonts.semiBold },
   banBanner: {
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.danger,
     borderRadius: 16,
     padding: spacing.lg,
     marginBottom: spacing.md,
@@ -811,6 +1118,8 @@ const styles = StyleSheet.create({
   },
   warnBanner: {
     backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warning,
     borderRadius: 16,
     padding: spacing.lg,
     marginBottom: spacing.md,
@@ -826,10 +1135,9 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   brand: {
-
     ...typography.caption,
-    color: colors.primary,
-    fontFamily: fonts.bold,
+    color: colors.text,
+    fontFamily: fonts.brand,
   },
   hero: {
     alignItems: 'center',
@@ -839,7 +1147,7 @@ const styles = StyleSheet.create({
   },
   photoLink: {
     ...typography.bodyStrong,
-    color: colors.primary,
+    color: colors.text,
     marginTop: 4,
   },
   title: { ...typography.title, color: colors.text, marginTop: spacing.sm },
@@ -856,15 +1164,16 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   ctaCard: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.xl,
     marginBottom: spacing.md,
-    ...shadows.soft,
   },
   ctaTitle: {
     ...typography.subtitle,
-    color: colors.primaryDark,
+    color: colors.text,
     marginBottom: 6,
   },
   ctaBody: {
@@ -872,7 +1181,29 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginBottom: spacing.md,
   },
-  ctaLink: { ...typography.bodyStrong, color: colors.primary },
+  ctaLink: { ...typography.bodyStrong, color: colors.text },
+  missingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  missingRowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
+  missingText: { flex: 1 },
+  /** Ligne à cocher : carte blanche, filet, rayon 16, sans ombre. */
+  presenceRow: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.card,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+  },
+  /** Coché : filet encre (le CTA reste au bouton principal). */
+  presenceRowOn: { borderColor: colors.text },
+  missingLabel: { ...typography.bodyStrong, color: colors.text },
+  missingHint: { ...typography.caption, color: colors.textSecondary },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -880,7 +1211,6 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: spacing.lg,
     marginBottom: spacing.md,
-    ...shadows.soft,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -888,9 +1218,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cardLabel: { ...typography.caption, color: colors.textMuted },
+  partnerCard: { borderColor: colors.border },
   editLink: {
     ...typography.caption,
-    color: colors.primary,
+    color: colors.text,
     fontFamily: fonts.semiBold,
   },
   cardValue: {
@@ -902,6 +1233,29 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.textSecondary,
     marginTop: 4,
+  },
+  partnerAbsenceLine: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginBottom: spacing.sm,
+  },
+  pastSection: { marginBottom: spacing.md },
+  pastTitle: {
+    ...typography.subtitle,
+    color: colors.text,
+    marginTop: spacing.sm,
+  },
+  pastHint: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 4,
+    marginBottom: spacing.md,
+  },
+  sortieSection: {
+    ...typography.bodyStrong,
+    color: colors.text,
+    fontFamily: fonts.semiBold,
+    marginTop: spacing.lg,
   },
   bio: {
     ...typography.body,
@@ -917,18 +1271,20 @@ const styles = StyleSheet.create({
   },
   chip: {
     backgroundColor: colors.chip,
+    borderWidth: 1,
+    borderColor: colors.chipBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderRadius: radius.full,
   },
-  chipText: { ...typography.small, color: colors.textSecondary },
-  customChip: { backgroundColor: colors.primarySoft },
+  chipText: { ...typography.small, color: colors.chipText },
+  customChip: { backgroundColor: colors.chip },
   customChipText: {
-    color: colors.primaryDark,
+    color: colors.text,
     fontFamily: fonts.medium,
   },
-  envieChip: { backgroundColor: colors.primarySoft },
-  envieText: { color: colors.primaryDark },
+  envieChip: { backgroundColor: colors.chip },
+  envieText: { color: colors.text },
   bullet: {
     ...typography.body,
     color: colors.textSecondary,

@@ -2,11 +2,9 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { categoryLabels } from '../data/mockOutings';
 import { User } from '../data/types';
-import { colors, fonts, radius, shadows, spacing, typography } from '../theme';
+import { colors, fonts, radius, spacing, typography } from '../theme';
 import { dispoSlotLabel } from '../utils/dispo';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../navigation/types';
+import { useOpenUserProfile } from '../utils/openUserProfile';
 import { hostPhotoSize } from '../utils/subscription';
 import { useChance } from '../data/ChanceContext';
 import { Avatar } from './Avatar';
@@ -20,8 +18,7 @@ interface Props {
 }
 
 export function PersonCard({ person, onPropose }: Props) {
-  const navigation =
-    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const openProfile = useOpenUserProfile();
   const { state } = useChance();
   const viewer = state.currentUser;
   // Own card stays readable; others follow subscription photo size.
@@ -30,19 +27,36 @@ export function PersonCard({ person, onPropose }: Props) {
   const quartier = person.dispoNeighborhood ?? person.neighborhood;
   const slot = dispoSlotLabel(person.dispoSlot);
 
-  const openHostProfile = () => {
-    navigation.navigate('HostProfile', { userId: person.id });
-  };
+  const openPerson = () => openProfile(person.id);
+
+  // Une seule pastille : l’envie (1re catégorie, « +N » si plusieurs).
+  const cats = person.dispoCategories ?? [];
+  const firstCat =
+    cats[0] === 'autre' && person.dispoCategoryDetail?.trim()
+      ? person.dispoCategoryDetail.trim()
+      : cats[0]
+        ? categoryLabels[cats[0]]
+        : null;
+  // L’envie d’abord (ligne principale), le prénom ensuite.
+  const envieLine = firstCat
+    ? cats.length > 1
+      ? `${firstCat} +${cats.length - 1}`
+      : firstCat
+    : 'Dispo pour un moment';
+  // Une seule pastille : le créneau.
+  const pillLabel = slot || 'Dispo';
+  const placeLine = quartier ?? '';
 
   return (
     <View style={styles.card}>
-      <View style={styles.header}>
+      <View style={styles.mainRow}>
+        {/* Photo → profil (Pressable séparé) */}
         <Pressable
-          onPress={openHostProfile}
+          onPress={openPerson}
           accessibilityRole="button"
-          accessibilityLabel={`Profil de ${person.firstName}`}
-          hitSlop={6}
-          style={({ pressed }) => pressed && styles.pressed}
+          accessibilityLabel={`Voir le profil de ${person.firstName}`}
+          hitSlop={8}
+          style={({ pressed }) => [styles.photoCol, pressed && styles.pressed]}
         >
           <Avatar
             name={person.firstName}
@@ -50,71 +64,51 @@ export function PersonCard({ person, onPropose }: Props) {
             seed={person.id}
             size={photoSize}
           />
-        </Pressable>
-        <View style={styles.headerText}>
-          <Pressable
-            onPress={openHostProfile}
-            accessibilityRole="button"
-            accessibilityLabel={`Profil de ${person.firstName}`}
-            style={({ pressed }) => pressed && styles.pressed}
-          >
-            <Text style={styles.name}>
-              {person.firstName} · {person.age}
-            </Text>
-          </Pressable>
+          {/* Note sous la photo */}
           <RatingLine
             userId={person.id}
             firstName={person.firstName}
-            onPress={openHostProfile}
+            onPress={openPerson}
+            variant="underPhoto"
           />
-          <Text style={styles.neighborhood}>
-            {quartier}
-            {slot ? ` · ${slot}` : ''}
-            {person.dispoBudgetMax
-              ? ` · ≤ ${person.dispoBudgetMax} €`
-              : ''}
+        </Pressable>
+
+        <View style={styles.mainText}>
+          <Text style={styles.name} numberOfLines={1}>
+            {envieLine}
           </Text>
-        </View>
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>Dispo ce soir</Text>
+          {/* Prénom → profil (Pressable séparé) */}
+          <Pressable
+            onPress={openPerson}
+            accessibilityRole="button"
+            accessibilityLabel={`Voir le profil de ${person.firstName}`}
+            hitSlop={{ top: 6, bottom: 6 }}
+            style={({ pressed }) => [styles.nameTap, pressed && styles.pressed]}
+          >
+            <Text style={styles.personName} numberOfLines={1}>
+              {person.firstName}
+            </Text>
+          </Pressable>
+          {placeLine ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              {placeLine}
+            </Text>
+          ) : null}
+          <View style={styles.pill}>
+            <Text style={styles.pillText} numberOfLines={1}>
+              {pillLabel}
+            </Text>
+          </View>
         </View>
       </View>
-
-      {person.dispoTopic ? (
-        <Text style={styles.topic} numberOfLines={2}>
-          Sujet · {person.dispoTopic}
-        </Text>
-      ) : person.bio ? (
-        <Text style={styles.bio} numberOfLines={2}>
-          {person.bio}
-        </Text>
-      ) : null}
-
-      {person.dispoExclusions?.length ? (
-        <Text style={styles.excl} numberOfLines={1}>
-          Pas de · {person.dispoExclusions.join(', ')}
-        </Text>
-      ) : null}
-
-      {person.dispoCategories?.length ? (
-        <View style={styles.chips}>
-          {person.dispoCategories.map((cat) => (
-            <View key={cat} style={[styles.chip, styles.envieChip]}>
-              <Text style={[styles.chipText, styles.envieText]}>
-                {categoryLabels[cat]}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
 
       {onPropose ? (
         <Pressable
           onPress={onPropose}
-          style={styles.cta}
+          style={({ pressed }) => [styles.cta, pressed && styles.pressed]}
           accessibilityRole="button"
         >
-          <Text style={styles.ctaText}>Proposer une sortie</Text>
+          <Text style={styles.ctaText}>Proposer un moment</Text>
         </Pressable>
       ) : null}
     </View>
@@ -126,90 +120,71 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.xl,
-    marginBottom: spacing.md,
+    marginBottom: spacing.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    ...shadows.card,
   },
-  pressed: { opacity: 0.94 },
-  header: {
+  pressed: { opacity: 0.92 },
+  mainRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginBottom: spacing.md,
+    alignItems: 'flex-start',
+    gap: spacing.lg,
   },
-  headerText: { flex: 1 },
+  photoCol: { alignItems: 'center', width: 72 },
+  mainText: { flex: 1, minWidth: 0 },
+  nameTap: { alignSelf: 'flex-start', maxWidth: '100%' },
   name: {
     ...typography.subtitle,
     fontFamily: fonts.semiBold,
+    fontSize: 18,
+    lineHeight: 24,
     color: colors.text,
   },
-  neighborhood: {
+  personName: {
     ...typography.caption,
-    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    color: colors.text,
     marginTop: 2,
   },
-  badge: {
-    backgroundColor: colors.successSoft,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-    borderRadius: radius.full,
-  },
-  badgeText: {
-    ...typography.small,
-    color: colors.success,
-    fontFamily: fonts.semiBold,
-  },
-  bio: {
-    ...typography.body,
-    color: colors.textSecondary,
-    marginBottom: spacing.md,
-  },
-  topic: {
-    ...typography.body,
-    color: colors.text,
-    marginBottom: spacing.sm,
-    fontFamily: fonts.medium,
-  },
-  excl: {
+  meta: {
     ...typography.caption,
-    color: colors.textMuted,
-    marginBottom: spacing.sm,
+    color: colors.textSecondary,
+    marginTop: spacing.xs,
   },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  chip: {
-    backgroundColor: colors.chip,
+  /** Pastille neutre : blanc + liseré, texte encre. */
+  pill: {
+    alignSelf: 'flex-start',
+    marginTop: spacing.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.chipBorder,
+    backgroundColor: colors.chip,
+    maxWidth: '100%',
   },
-  chipText: {
+  pillText: {
     ...typography.small,
-    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    color: colors.chipText,
   },
-  envieChip: {
-    backgroundColor: colors.primarySoft,
-  },
-  envieText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.medium,
-  },
+  /** Bouton secondaire (pilule contour) : un seul bouton orange par écran. */
   cta: {
-    marginTop: spacing.sm,
-    alignSelf: 'flex-start',
-    backgroundColor: colors.primarySoft,
+    marginTop: spacing.lg,
+    alignSelf: 'stretch',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.chipBorder,
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.md,
     borderRadius: radius.full,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ctaText: {
     ...typography.caption,
-    color: colors.primaryDark,
+    color: colors.text,
     fontFamily: fonts.semiBold,
   },
 });

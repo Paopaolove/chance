@@ -42,7 +42,7 @@ export const mockHosts: User[] = [
     customFilters: ['afterwork', 'vin nature'],
     dispoBudgetMax: 30,
     dispoCategories: ['bar', 'restaurant'],
-    dispoSlot: '19:30',
+    dispoSlot: 'soir',
     dispoNeighborhood: 'Oberkampf',
     dispoTopic: 'Vin nature / afterwork',
     dispoExclusions: ['travail'],
@@ -96,7 +96,7 @@ export const mockHosts: User[] = [
     customFilters: [],
     dispoBudgetMax: 30,
     dispoCategories: ['culture', 'autre'],
-    dispoSlot: '18:00',
+    dispoSlot: 'apero',
     dispoNeighborhood: 'Montmartre',
     dispoTopic: 'Expo ou café',
     dispoExpiresAt: '2099-12-31T23:00:00.000Z',
@@ -138,7 +138,7 @@ export const mockHosts: User[] = [
     firstName: 'Inès',
     age: 27,
     gender: 'femme',
-    bio: 'Canal, apéros en terrasse et playlists partagées. Dispo pour une sortie légère ce soir.',
+    bio: 'Canal, apéros en terrasse et playlists partagées. Dispo pour un moment léger ce soir.',
     neighborhood: 'Canal Saint-Martin',
     plan: 'illimite',
     trialEndsAt: '2026-11-01T00:00:00.000Z',
@@ -149,7 +149,7 @@ export const mockHosts: User[] = [
     customFilters: ['vegan'],
     dispoBudgetMax: 30,
     dispoCategories: ['bar', 'autre'],
-    dispoSlot: '20:00',
+    dispoSlot: 'soir',
     dispoNeighborhood: 'Canal Saint-Martin',
     dispoTopic: 'Apéro terrasse',
     dispoExclusions: ['politique'],
@@ -212,6 +212,96 @@ export const mockHosts: User[] = [
   },
 
   {
+    id: 'host-9',
+    firstName: 'Karim',
+    age: 31,
+    gender: 'homme',
+    bio: 'Coureur du dimanche et joueur de padel. Toujours partant pour un footing tranquille aux Buttes-Chaumont.',
+    neighborhood: 'Buttes-Chaumont',
+    plan: 'essai',
+    trialEndsAt: '2026-11-20T00:00:00.000Z',
+    planInterval: null,
+    outingCredits: 0,
+    dispoSoir: false,
+    interests: ['sport', 'balades', 'café'],
+    customFilters: [],
+    dispoCategories: [],
+    phone: '+33600000000',
+    authProvider: 'email' as const,
+    womenOnlyPreference: false,
+    registered: true,
+    notificationsGranted: false,
+    locationGranted: false,
+    createdAt: '2026-09-01T10:00:00.000Z',
+  },
+
+
+  {
+    id: 'partner-resto-1',
+    firstName: 'Le Frank',
+    age: 40,
+    gender: 'autre',
+    bio: 'Bistrot de quartier au Marais. Quand une table se libère, on la propose sur Moment.',
+    neighborhood: 'Le Marais',
+    plan: 'illimite',
+    trialEndsAt: '2026-12-01T00:00:00.000Z',
+    planInterval: 'month' as const,
+    outingCredits: 0,
+    dispoSoir: false,
+    interests: ['cuisine', 'vin'],
+    customFilters: [],
+    dispoCategories: [],
+    phone: '+33600000000',
+    authProvider: 'email' as const,
+    womenOnlyPreference: false,
+    registered: true,
+    notificationsGranted: false,
+    locationGranted: false,
+    createdAt: '2026-08-01T10:00:00.000Z',
+    isPartner: true,
+    partnerKind: 'resto' as const,
+    partnerVenueName: 'Le Frank',
+    partnerNeighborhood: 'Le Marais',
+    partnerPhone: '+33140000000',
+    partnerPhrase: 'Bistrot de quartier, cuisine du marché.',
+    partnerStatus: 'active' as const,
+    partnerWarnings: 0,
+  },
+
+  {
+    id: 'partner-culture-1',
+    firstName: 'Théâtre du Passage',
+    age: 45,
+    gender: 'autre',
+    bio: 'Premières et places offertes — chaque invitation = 2 places et son propre chat.',
+    neighborhood: 'Opéra',
+    plan: 'illimite',
+    trialEndsAt: '2026-12-01T00:00:00.000Z',
+    planInterval: 'month' as const,
+    outingCredits: 0,
+    dispoSoir: false,
+    interests: ['théâtre', 'culture'],
+    customFilters: [],
+    dispoCategories: [],
+    phone: '+33600000000',
+    authProvider: 'email' as const,
+    womenOnlyPreference: false,
+    registered: true,
+    notificationsGranted: false,
+    locationGranted: false,
+    createdAt: '2026-08-01T10:00:00.000Z',
+    isPartner: true,
+    partnerKind: 'culture' as const,
+    partnerVenueName: 'Théâtre du Passage',
+    partnerNeighborhood: 'Opéra',
+    partnerPhone: '+33140000001',
+    partnerPhrase: 'Salle de 200 places, créations et premières.',
+    partnerStatus: 'active' as const,
+    partnerWarnings: 0,
+    partnerPinned: true,
+  },
+
+  {
     id: 'person-9',
     firstName: 'Margot',
     age: 29,
@@ -227,7 +317,7 @@ export const mockHosts: User[] = [
     customFilters: ['afterwork'],
     dispoBudgetMax: 30,
     dispoCategories: ['restaurant', 'bar'],
-    dispoSlot: '19:00',
+    dispoSlot: 'soir',
     dispoNeighborhood: 'République',
     dispoTopic: 'Resto ou verre',
     dispoExpiresAt: '2099-12-31T23:00:00.000Z',
@@ -255,8 +345,8 @@ export const mockHosts: User[] = [
     interests: ['sport', 'musées', 'apéro', 'musique'],
     customFilters: [],
     dispoBudgetMax: 30,
-    dispoCategories: ['culture', 'bar'],
-    dispoSlot: '21:00',
+    dispoCategories: ['culture', 'sport', 'bar'],
+    dispoSlot: 'soir',
     dispoNeighborhood: 'Nation',
     dispoTopic: 'Culture / expo',
     dispoExpiresAt: '2099-12-31T23:00:00.000Z',
@@ -285,7 +375,7 @@ export const mockHosts: User[] = [
     customFilters: ['calme', 'bilingual'],
     dispoBudgetMax: 30,
     dispoCategories: ['culture', 'autre', 'restaurant'],
-    dispoSlot: 'flexible',
+    dispoSlot: 'midi',
     dispoNeighborhood: 'Saint-Germain',
     dispoTopic: 'Café calme',
     dispoExclusions: ['bruyant'],
@@ -300,13 +390,27 @@ export const mockHosts: User[] = [
   },
 ];
 
-/** People available tonight (hosts + dispo-only). Prefer filtering mockHosts by dispoSoir. */
+/** People available (hosts + dispo-only). Prefer filtering mockHosts by dispoSoir. */
 export const mockPeople = mockHosts;
 
 function daysFromNow(days: number, hour = 19, minute = 30): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
   d.setHours(hour, minute, 0, 0);
+  return d.toISOString();
+}
+
+/**
+ * Mocks partenaires : ce soir à HH:MM, ou (si c’est déjà passé / trop proche)
+ * dans ~3 h arrondi au quart d’heure — toujours visibles + « bientôt » en démo.
+ */
+function partnerSoon(hour: number, minute: number): string {
+  const tonight = new Date();
+  tonight.setHours(hour, minute, 0, 0);
+  const minMs = Date.now() + 2 * 60 * 60 * 1000;
+  if (tonight.getTime() >= minMs) return tonight.toISOString();
+  const d = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
   return d.toISOString();
 }
 
@@ -319,7 +423,7 @@ export const mockOutings: Outing[] = [
     hostGender: 'femme',
     title: 'Dîner simple au Marais',
     description:
-      'Petit resto italien cosy. On partage une pasta et on parle de tout sauf du boulot. Une place à table.',
+      "J’invite jusqu’à 45 € au resto — pasta + un verre, réglé sur place. Au-delà = hors invitation.",
     category: 'restaurant',
     neighborhood: 'Le Marais',
     venueName: 'Trattoria du pont',
@@ -330,6 +434,8 @@ export const mockOutings: Outing[] = [
     spotsLeft: 1,
     womenOnly: true,
     budgetMaxEuros: 45,
+    inviteIncludes: 'Pasta + un verre',
+    inviteExtras: 'Dessert, 2e verre',
     status: 'open',
     createdAt: daysFromNow(-1, 12, 0),
   },
@@ -341,7 +447,7 @@ export const mockOutings: Outing[] = [
     hostGender: 'femme',
     title: 'Apéro vin nature Oberkampf',
     description:
-      'Bar à vins nature, ambiance calme. Idéal pour 2–3 personnes curieuses. On commande à partager.',
+      "Apéro vin nature — J’invite jusqu’à 20 € par personne, réglé au bar. Au-delà = hors invitation.",
     category: 'bar',
     neighborhood: 'Oberkampf',
     venueName: 'Cave du coin',
@@ -352,6 +458,7 @@ export const mockOutings: Outing[] = [
     spotsLeft: 2,
     womenOnly: false,
     budgetMaxEuros: 20,
+    inviteIncludes: '1 verre nature',
     status: 'open',
     createdAt: daysFromNow(-2, 18, 0),
   },
@@ -363,7 +470,7 @@ export const mockOutings: Outing[] = [
     hostGender: 'homme',
     title: 'Jazz & bière à Bastille',
     description:
-      'Session live dans un petit club. Une place libre à côté de moi. Ambiance détendue.',
+      "Jazz live — J’invite jusqu’à 20 € (entrée + une bière). Billets déjà pris.",
     category: 'culture',
     neighborhood: 'Bastille',
     venueName: 'Cave à jazz',
@@ -374,6 +481,8 @@ export const mockOutings: Outing[] = [
     spotsLeft: 1,
     womenOnly: false,
     budgetMaxEuros: 20,
+    inviteIncludes: 'Entrée + une bière',
+    ticketsAlreadyBought: true,
     status: 'open',
     createdAt: daysFromNow(-1, 9, 0),
   },
@@ -407,7 +516,7 @@ export const mockOutings: Outing[] = [
     hostGender: 'homme',
     title: 'Déjeuner vietnamien Latin',
     description:
-      'Pho maison et conversation légère. Une place pour quelqu’un de passage dans le quartier.',
+      'Pho maison et conversation légère. Quelqu’un dans le quartier, pas envie de manger seul.',
     category: 'restaurant',
     neighborhood: 'Quartier Latin',
     venueName: 'Pho du Panthéon',
@@ -436,8 +545,8 @@ export const mockOutings: Outing[] = [
     approxArea: 'quai de Valmy',
     exactAddress: '102 quai de Valmy, 75010 Paris',
     startsAt: daysFromNow(0, 18, 30),
-    capacity: 4,
-    spotsLeft: 3,
+    capacity: 3,
+    spotsLeft: 2,
     womenOnly: false,
     budgetMaxEuros: 20,
     status: 'open',
@@ -451,7 +560,7 @@ export const mockOutings: Outing[] = [
     hostGender: 'homme',
     title: 'Pièce de théâtre Opéra',
     description:
-      'J’ai une place en plus pour une comédie légère. On dîne ensuite si ça clique.',
+      "Place théâtre offerte (billets déjà achetés). J’invite jusqu’à 12 € pour un verre après.",
     category: 'culture',
     neighborhood: 'Opéra',
     venueName: 'Théâtre du Passage',
@@ -462,6 +571,9 @@ export const mockOutings: Outing[] = [
     spotsLeft: 1,
     womenOnly: false,
     budgetMaxEuros: 12,
+    inviteIncludes: 'Place théâtre',
+    inviteExtras: 'Dîner après = hors invitation',
+    ticketsAlreadyBought: true,
     status: 'open',
     createdAt: daysFromNow(-2, 11, 0),
   },
@@ -487,12 +599,89 @@ export const mockOutings: Outing[] = [
     status: 'open',
     createdAt: daysFromNow(0, 8, 0),
   },
+
+  {
+    id: 'outing-9',
+    hostId: 'host-9',
+    hostName: 'Karim',
+    hostAge: 31,
+    hostGender: 'homme',
+    title: 'Footing Buttes-Chaumont · 9h',
+    description:
+      'Deux tours du parc à allure tranquille (~6 km), on papote en courant. Tous niveaux.',
+    category: 'sport',
+    categoryDetail: 'Footing',
+    neighborhood: 'Buttes-Chaumont',
+    venueName: 'Parc des Buttes-Chaumont',
+    approxArea: 'entrée métro Botzaris',
+    exactAddress: 'Entrée Botzaris, 1 rue Botzaris, 75019 Paris',
+    startsAt: daysFromNow(1, 9, 0),
+    capacity: 3,
+    spotsLeft: 3,
+    womenOnly: false,
+    budgetMaxEuros: 0,
+    status: 'open',
+    createdAt: daysFromNow(0, 7, 30),
+  },
+
+  {
+    id: 'outing-partner-resto-1',
+    hostId: 'partner-resto-1',
+    hostName: 'Le Frank',
+    hostAge: 40,
+    hostGender: 'autre',
+    title: 'Le Frank · table pour 2 ce soir',
+    description:
+      'Une table s’est libérée ce soir. Dessert offert et −10 % sur l’addition — tu règles ta part sur place.',
+    category: 'restaurant',
+    neighborhood: 'Le Marais',
+    venueName: 'Le Frank',
+    approxArea: 'près de Saint-Paul',
+    exactAddress: '18 rue des Francs-Bourgeois, 75004 Paris',
+    startsAt: partnerSoon(20, 30),
+    capacity: 2,
+    spotsLeft: 2,
+    womenOnly: false,
+    budgetMaxEuros: 0,
+    status: 'open',
+    createdAt: daysFromNow(0, 8, 0),
+    isPartnerListing: true,
+    partnerKind: 'resto',
+    partnerOffer: { gesture: 'dessert', discountPct: 10 },
+  },
+  {
+    id: 'outing-partner-culture-1',
+    hostId: 'partner-culture-1',
+    hostName: 'Théâtre du Passage',
+    hostAge: 45,
+    hostGender: 'autre',
+    title: 'Première — 2 places offertes',
+    description:
+      'Deux places offertes pour la première de ce soir. Billets au guichet à ton nom — cette invitation a son propre chat.',
+    category: 'culture',
+    neighborhood: 'Opéra',
+    venueName: 'Théâtre du Passage',
+    approxArea: 'près de l’Opéra',
+    exactAddress: '3 rue de la Michodière, 75002 Paris',
+    startsAt: partnerSoon(20, 0),
+    capacity: 2,
+    spotsLeft: 2,
+    womenOnly: false,
+    budgetMaxEuros: 0,
+    ticketsAlreadyBought: true,
+    status: 'open',
+    createdAt: daysFromNow(0, 8, 0),
+    isPartnerListing: true,
+    partnerKind: 'culture',
+    partnerPinned: true,
+  },
 ];
 
 export const categoryLabels: Record<OutingCategory | string, string> = {
   restaurant: 'Restaurant',
   bar: 'Bar',
   culture: 'Culture',
+  sport: 'Sport',
   autre: 'Autre',
 };
 
@@ -500,6 +689,7 @@ export const ALL_CATEGORIES: OutingCategory[] = [
   'restaurant',
   'bar',
   'culture',
+  'sport',
   'autre',
 ];
 
@@ -507,7 +697,18 @@ export const BUDGET_MIN_EUROS = 5;
 export const BUDGET_MAX_EUROS = 50;
 
 export const budgetChipLabel = (euros: number): string =>
-  euros <= 0 ? 'Gratuit' : `Budget max · ${euros} €`;
+  euros <= 0 ? 'Gratuit' : `J’invite jusqu’à ${euros} €`;
+
+/** Card / detail line: {firstName} t’invite · {venue} · jusqu’à X € (or Gratuit). */
+export const inviteOfferLine = (
+  firstName: string,
+  venue: string,
+  euros: number,
+): string => {
+  const cap = euros <= 0 ? 'Gratuit' : `jusqu’à ${euros} €`;
+  return `${firstName} t’invite · ${venue} · ${cap}`;
+};
 
 /** @deprecated Import from `./pricing` — re-exported for compatibility. */
 export { pricing, DEPOSIT_EUROS, PRICING } from './pricing';
+

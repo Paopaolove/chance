@@ -24,18 +24,59 @@ export function getChatOpensAt(startsAt: string): Date {
   return new Date(new Date(startsAt).getTime() - CHAT_UNLOCK_BEFORE_MS);
 }
 
-export function isChatUnlocked(startsAt: string, nowMs = Date.now()): boolean {
+export type ChatUnlockOpts = {
+  /**
+   * Urgent « déjà sur place »: chat opens as soon as the seat is confirmed
+   * (bypass H−1). Normal outings keep the H−1 gate.
+   */
+  urgentOnSite?: boolean;
+};
+
+/**
+ * Options d’ouverture du chat pour une sortie : urgent « déjà sur place » ET
+ * annonces partenaires (lieu) → chat ouvert dès la confirmation (pas H−1).
+ */
+export function chatUnlockOptsFor(outing: {
+  urgentOnSite?: boolean;
+  isPartnerListing?: boolean;
+}): ChatUnlockOpts {
+  return {
+    urgentOnSite: outing.urgentOnSite === true || outing.isPartnerListing === true,
+  };
+}
+
+export function isChatUnlocked(
+  startsAt: string,
+  nowMs = Date.now(),
+  opts?: ChatUnlockOpts,
+): boolean {
+  if (opts?.urgentOnSite) return true;
   return nowMs >= getChatOpensAt(startsAt).getTime();
+}
+
+/**
+ * Chat de la table ouvert pour ce moment (même règle que les écrans de chat) :
+ * H−1, ou dès la confirmation pour l’urgent « déjà sur place » et les annonces
+ * partenaires. Réutilisé par le signalement (17/10).
+ */
+export function isOutingChatOpen(
+  outing: { startsAt: string; urgentOnSite?: boolean; isPartnerListing?: boolean },
+  nowMs = Date.now(),
+): boolean {
+  return isChatUnlocked(outing.startsAt, nowMs, chatUnlockOptsFor(outing));
 }
 
 /**
  * French countdown until chat opens.
  * Under 1 h → « Chat dans {mm} min »; otherwise hours (+ minutes).
+ * Urgent on-site → already open.
  */
 export function formatUntilChatOpens(
   startsAt: string,
   nowMs = Date.now(),
+  opts?: ChatUnlockOpts,
 ): string {
+  if (opts?.urgentOnSite) return 'Chat ouvert';
   const left = Math.max(0, getChatOpensAt(startsAt).getTime() - nowMs);
   if (left <= 0) return 'Chat ouvert';
   const totalMin = Math.ceil(left / 60_000);

@@ -1,4 +1,5 @@
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { withAccount } from '../components/GuestGate';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -20,6 +21,7 @@ import {
   clampLateMinutes,
   formatUntilChatOpens,
   getChatOpensAt,
+  chatUnlockOptsFor,
   isChatUnlocked,
   LATE_MAX_MINUTES,
   LATE_MIN_MINUTES,
@@ -29,13 +31,20 @@ import {
   lateLabel,
 } from '../utils/chat';
 import { formatOutingWhen } from '../utils/format';
+import { useOpenUserProfile } from '../utils/openUserProfile';
+import { Avatar } from '../components/Avatar';
+import { mockHosts } from '../data/mockOutings';
+import { CheckNote } from '../components/CheckNote';
 
 type R = RouteProp<RootStackParamList, 'ChatPlaceholder'>;
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-export function ChatPlaceholderScreen() {
+export const ChatPlaceholderScreen = withAccount(ChatPlaceholderScreenInner, 'Chat');
+
+function ChatPlaceholderScreenInner() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<R>();
+  const openProfile = useOpenUserProfile();
   const {
     getOutingById,
     getRequestById,
@@ -63,7 +72,9 @@ export function ChatPlaceholderScreen() {
     return () => clearInterval(t);
   }, []);
 
-  const unlocked = outing ? isChatUnlocked(outing.startsAt, now) : false;
+  const unlocked = outing
+    ? isChatUnlocked(outing.startsAt, now, chatUnlockOptsFor(outing))
+    : false;
 
   useEffect(() => {
     if (unlocked && outing) {
@@ -84,15 +95,48 @@ export function ChatPlaceholderScreen() {
   if (!outing) {
     return (
       <View style={styles.center}>
-        <Text style={styles.body}>Sortie introuvable.</Text>
+        <Text style={styles.body}>Moment introuvable.</Text>
       </View>
     );
   }
 
-  const otherName =
-    outing.hostId === state.currentUser?.id
-      ? request?.userName ?? 'l’autre personne'
-      : outing.hostName;
+  const isHostViewer = outing.hostId === state.currentUser?.id;
+  const otherName = isHostViewer
+    ? request?.userName ?? 'l’autre personne'
+    : outing.hostName;
+  const otherUserId = isHostViewer
+    ? request?.userId
+    : outing.hostId;
+  const otherPhotoUri = otherUserId
+    ? state.currentUser?.id === otherUserId
+      ? state.currentUser.photoUri
+      : mockHosts.find((h) => h.id === otherUserId)?.photoUri
+    : undefined;
+
+  const profileHeader =
+    otherUserId ? (
+      <Pressable
+        style={styles.profileHeader}
+        onPress={() => openProfile(otherUserId)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={`Voir le profil de ${otherName}`}
+      >
+        <Avatar
+          name={otherName}
+          photoUri={otherPhotoUri}
+          seed={otherUserId}
+          size={40}
+        />
+        <Text style={styles.sub}>
+          avec {otherName} · {outing.title}
+        </Text>
+      </Pressable>
+    ) : (
+      <Text style={styles.sub}>
+        avec {otherName} · {outing.title}
+      </Text>
+    );
 
   const confirmed =
     request?.status === 'confirmed' ||
@@ -110,17 +154,15 @@ export function ChatPlaceholderScreen() {
     return (
       <View style={styles.wrap}>
         <Text style={styles.title}>Chat verrouillé</Text>
-        <Text style={styles.sub}>
-          avec {otherName} · {outing.title}
-        </Text>
+        {profileHeader}
 
         <View style={styles.lockCard}>
           <Text style={styles.lockEmoji}>🔒</Text>
           <Text style={styles.lockTitle}>
-            {formatUntilChatOpens(outing.startsAt, now)}
+            {formatUntilChatOpens(outing.startsAt, now, chatUnlockOptsFor(outing))}
           </Text>
           <Text style={styles.lockBody}>
-            Le chat s’ouvre 1 h avant la sortie (
+            Le chat s’ouvre 1 h avant le moment (
             {opensAt.toLocaleString('fr-FR', {
               weekday: 'short',
               day: 'numeric',
@@ -131,7 +173,7 @@ export function ChatPlaceholderScreen() {
             ).
           </Text>
           <Text style={styles.lockHint}>
-            Sortie : {formatOutingWhen(outing.startsAt)}
+            Moment : {formatOutingWhen(outing.startsAt)}
           </Text>
         </View>
 
@@ -174,6 +216,32 @@ export function ChatPlaceholderScreen() {
     );
   }
 
+  if (!confirmed) {
+    return (
+      <View style={styles.wrap}>
+        <Text style={styles.title}>Chat indisponible</Text>
+        {profileHeader}
+        <View style={styles.lockCard}>
+          <Text style={styles.lockEmoji}>🔒</Text>
+          <Text style={styles.lockTitle}>Confirmation requise</Text>
+          <Text style={styles.lockBody}>
+            Le chat et l’adresse exacte n’apparaissent qu’après confirmation de
+            place{outing.isPartnerListing ? ' (chat ouvert dès la confirmation).' : ' (et le chat s’ouvre à H−1).'}
+          </Text>
+        </View>
+        <View style={styles.info}>
+          <Text style={styles.infoLabel}>Lieu</Text>
+          <Text style={styles.infoValue}>
+            {outing.venueName} · {outing.approxArea}
+          </Text>
+          <Text style={styles.lockHint}>
+            L’adresse exacte reste masquée jusqu’à confirmation.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   const onSend = () => {
     sendChatMessage(outing.id, draft, request?.id);
     setDraft('');
@@ -210,19 +278,31 @@ export function ChatPlaceholderScreen() {
     >
       <View style={styles.wrapTight}>
         <Text style={styles.title}>Chat</Text>
-        <Text style={styles.sub}>
-          avec {otherName} · {outing.title}
-        </Text>
-        <Text style={styles.openBadge}>Ouvert · H−1</Text>
+        {profileHeader}
+        <CheckNote style={styles.openBadgeRow} textStyle={styles.openBadge}>
+          {outing.isPartnerListing
+            ? 'Ouvert dès la confirmation · invitation du lieu'
+            : outing.urgentOnSite
+              ? 'Ouvert · invitation urgente'
+              : 'Ouvert · H−1'}
+        </CheckNote>
 
         {lateFromOthers.length ? (
           <View style={styles.lateBanner}>
             {lateFromOthers.map((r) => (
-              <Text key={r.id} style={styles.lateBannerText}>
-                ⏱ {r.reporterName} a un retard ({lateLabel(r.minutes, {
-                  orMore: r.orMore,
-                })})
-              </Text>
+              <Pressable
+                key={r.id}
+                onPress={() => openProfile(r.reporterId)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Voir le profil de ${r.reporterName}`}
+              >
+                <Text style={styles.lateBannerText}>
+                  ⏱ {r.reporterName} a un retard ({lateLabel(r.minutes, {
+                    orMore: r.orMore,
+                  })})
+                </Text>
+              </Pressable>
             ))}
           </View>
         ) : null}
@@ -250,7 +330,18 @@ export function ChatPlaceholderScreen() {
                 ]}
               >
                 {!mine && m.senderName ? (
-                  <Text style={styles.senderName}>{m.senderName}</Text>
+                  m.senderId ? (
+                    <Pressable
+                      onPress={() => openProfile(m.senderId!)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Voir le profil de ${m.senderName}`}
+                    >
+                      <Text style={styles.senderName}>{m.senderName}</Text>
+                    </Pressable>
+                  ) : (
+                    <Text style={styles.senderName}>{m.senderName}</Text>
+                  )
                 ) : null}
                 <Text
                   style={[styles.bubbleText, mine && styles.bubbleTextMe]}
@@ -283,11 +374,14 @@ export function ChatPlaceholderScreen() {
               ))}
             </View>
             <View style={styles.lateCustomRow}>
+              <Text style={styles.lateOtherLabel}>Autre</Text>
               <TextInput
+                selectionColor={colors.primary}
+                cursorColor={colors.primary}
                 style={styles.lateCustomInput}
                 value={lateCustom}
-                onChangeText={setLateCustom}
-                placeholder="Minutes exactes"
+                onChangeText={(t) => setLateCustom(t.replace(/[^0-9]/g, ''))}
+                placeholder="minutes (ex. 25)"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="number-pad"
                 returnKeyType="done"
@@ -328,6 +422,8 @@ export function ChatPlaceholderScreen() {
 
         <View style={styles.composer}>
           <TextInput
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
             style={styles.input}
             placeholder="Écrire un message…"
             placeholderTextColor={colors.textMuted}
@@ -350,6 +446,11 @@ export function ChatPlaceholderScreen() {
 }
 
 const styles = StyleSheet.create({
+  lateOtherLabel: {
+    ...typography.caption,
+    fontFamily: fonts.semiBold,
+    color: colors.textSecondary,
+  },
   flex: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   wrap: {
@@ -369,12 +470,20 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.textSecondary,
     marginBottom: spacing.sm,
+    flex: 1,
   },
+  profileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+    minHeight: 44,
+  },
+  openBadgeRow: { marginBottom: spacing.md },
   openBadge: {
     ...typography.small,
-    color: colors.success,
+    color: colors.text,
     fontFamily: fonts.semiBold,
-    marginBottom: spacing.md,
   },
   lateBanner: {
     backgroundColor: colors.warningSoft,
@@ -393,7 +502,9 @@ const styles = StyleSheet.create({
   },
   body: { ...typography.body, color: colors.textSecondary },
   lockCard: {
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.xl,
     alignItems: 'center',
@@ -431,7 +542,9 @@ const styles = StyleSheet.create({
   threadContent: { paddingBottom: spacing.md, gap: spacing.sm },
   bubbleSystem: {
     alignSelf: 'center',
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
@@ -454,7 +567,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   bubbleMe: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.text,
     alignSelf: 'flex-end',
   },
   senderName: {
@@ -466,13 +579,15 @@ const styles = StyleSheet.create({
   bubbleTextMe: { color: colors.white },
   latePanel: {
     backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warning,
     borderRadius: radius.lg,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
   lateTitle: {
     ...typography.bodyStrong,
-    color: colors.text,
+    color: colors.warning,
     marginBottom: 4,
   },
   lateHint: {
@@ -519,7 +634,7 @@ const styles = StyleSheet.create({
   },
   lateChipText: {
     ...typography.bodyStrong,
-    color: colors.primaryDark,
+    color: colors.text,
   },
   lateCancel: {
     ...typography.caption,

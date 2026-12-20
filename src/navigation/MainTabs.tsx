@@ -9,6 +9,8 @@ import { FeedScreen } from '../screens/FeedScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { RequestsScreen } from '../screens/RequestsScreen';
 import { colors, fonts } from '../theme';
+import { openAccountFlow } from './accountGate';
+import { navigationRef } from './navigationRef';
 import { MainTabParamList, RootStackParamList } from './types';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -33,10 +35,15 @@ export function MainTabs() {
   useEffect(() => {
     if (state.entryIntent === 'dispo') {
       clearEntryIntent();
-      // Land on Dispo ce soir editor after onboarding CTA
+      // Land on Dispo editor after onboarding CTA
       navigation.navigate('DispoSoir');
+    } else if (state.entryIntent === 'create') {
+      clearEntryIntent();
+      // Land on Publier / CreateOuting after « J'invite »
+      navigation.navigate('MainTabs', { screen: 'Create' });
     } else if (state.entryIntent === 'feed') {
       clearEntryIntent();
+      // Feed tab defaults to Annonces (« sorties ») mode
     }
   }, [state.entryIntent, clearEntryIntent, navigation]);
 
@@ -47,12 +54,16 @@ export function MainTabs() {
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.tabInactive,
         tabBarStyle: {
-          backgroundColor: colors.surface,
+          backgroundColor: colors.background,
           borderTopColor: colors.border,
           paddingTop: 4,
           height: 88,
         },
-        tabBarLabelStyle: { fontSize: 11, fontFamily: fonts.semiBold },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontFamily: fonts.medium,
+          letterSpacing: 0.2,
+        },
         tabBarIcon: ({ color, size }) => {
           const map: Record<
             keyof MainTabParamList,
@@ -76,6 +87,17 @@ export function MainTabs() {
         name="Create"
         component={CreateOutingScreen}
         options={{ title: 'Publier' }}
+        listeners={{
+          tabPress: (e) => {
+            // Sans compte : Publier ouvre le tunnel, puis l’onglet.
+            if (!state.currentUser) {
+              e.preventDefault();
+              openAccountFlow(() =>
+                navigationRef.navigate('MainTabs', { screen: 'Create' }),
+              );
+            }
+          },
+        }}
       />
       <Tab.Screen
         name="Requests"
@@ -84,7 +106,7 @@ export function MainTabs() {
           title: 'Demandes',
           tabBarBadge: requestsBadge,
           tabBarBadgeStyle: {
-            backgroundColor: colors.primary,
+            backgroundColor: colors.text,
             color: colors.white,
             fontSize: 11,
           },

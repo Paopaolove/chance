@@ -31,7 +31,9 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+!.env.example
 
 # typescript
 *.tsbuildinfo
@@ -44,3 +46,10 @@ yarn-error.*
 TUNNEL.txt
 expo-tunnel.log
 expo-qr.png
+
+# npm run verify (export, captures, log)
+.verify/
+
+# Local, jamais commités
+start-tunnel.sh
+*.log

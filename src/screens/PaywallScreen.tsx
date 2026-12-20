@@ -1,3 +1,4 @@
+import { demoLabel, demoText } from '../utils/devMode';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
@@ -7,7 +8,6 @@ import { useChance } from '../data/ChanceContext';
 import {
   PLAN_OFFERS,
   PRICING,
-  pricing,
   SubscribeablePlanId,
 } from '../data/pricing';
 import { PlanInterval } from '../data/types';
@@ -39,8 +39,12 @@ export function PaywallScreen() {
 
   const afterSubscribe = (planTitle: string) => {
     Alert.alert(
-      'Formule activée (démo)',
-      `${planTitle} — aucun paiement réel. Stripe arrivera plus tard.`,
+      demoLabel('Formule activée (démo)'),
+      // 25/10 · Lot E : la mention « paiement réel / Stripe » reste en développement seulement.
+      demoText(
+        `${planTitle} — aucun paiement réel. Stripe arrivera plus tard.`,
+        `${planTitle} est active.`,
+      ),
       [
         {
           text: 'OK',
@@ -83,9 +87,9 @@ export function PaywallScreen() {
     >
       <Text style={styles.title}>Choisis ta formule</Text>
       <Text style={styles.sub}>
-        Après l’essai, confirme une place avec À la sortie, Essentiel ou
+        Après l’essai, confirme une place avec À l’unité, Essentiel ou
         Illimité. Publier une annonce reste gratuit. Caution{' '}
-        {PRICING.deposit.euros} € à la confirmation (mock).
+        {PRICING.deposit.euros} € à la confirmation{demoLabel(' (mock)')}.
       </Text>
 
       {trialActive ? (
@@ -99,7 +103,7 @@ export function PaywallScreen() {
         </View>
       ) : (
         <View style={[styles.banner, styles.bannerWarn]}>
-          <Text style={styles.bannerTitle}>Essai terminé</Text>
+          <Text style={[styles.bannerTitle, styles.bannerTitleWarn]}>Essai terminé</Text>
           <Text style={styles.bannerBody}>
             Choisis une formule pour confirmer une place (hôte : publication
             gratuite).
@@ -186,19 +190,24 @@ export function PaywallScreen() {
               ) : null}
             </View>
             <Text style={styles.price}>{priceLine}</Text>
+            {p.kind === 'subscription' &&
+            interval === 'month' &&
+            p.yearLabel ? (
+              <Text style={styles.yearHint}>{p.yearLabel}</Text>
+            ) : null}
             <Text style={styles.detail}>{p.detail}</Text>
             {p.id === 'essentiel' && interval === 'month' ? (
               <Text style={styles.detail}>
-                {PRICING.essentiel.outingsPerMonth} sorties / mois
+                {PRICING.essentiel.outingsPerMonth} moments / mois
               </Text>
             ) : null}
             <Button
               title={
                 p.kind === 'payg'
-                  ? 'Acheter 1 sortie (démo)'
+                  ? 'Acheter 1 moment'
                   : active
                     ? 'Sélectionnée'
-                    : 'S’abonner (démo)'
+                    : 'S’abonner'
               }
               variant={active && p.kind !== 'payg' ? 'secondary' : 'primary'}
               onPress={() => onSelect(p.id)}
@@ -210,13 +219,8 @@ export function PaywallScreen() {
       })}
 
       <Text style={styles.fine}>
-        {pricing.trial} · puis {pricing.payg} · {pricing.essentielMonth} /{' '}
-        {pricing.essentielYear} · {pricing.illimiteMonth} /{' '}
-        {pricing.illimiteYear}
-      </Text>
-      <Text style={styles.fine}>
-        Paris intramuros · 1-to-1 ou petit groupe · une annonce active à la
-        fois · hôte ne paie pas pour publier
+        Le premier mois est offert, sans limite. Publier une invitation est
+        gratuit.
       </Text>
     </ScrollView>
   );
@@ -233,13 +237,20 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   banner: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     marginBottom: spacing.md,
   },
   bannerWarn: {
     backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warning,
+  },
+  bannerTitleWarn: {
+    color: colors.warning,
   },
   bannerTitle: {
     ...typography.bodyStrong,
@@ -296,8 +307,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   cardActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
+    borderColor: colors.text,
+    backgroundColor: colors.surface,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -306,7 +317,7 @@ const styles = StyleSheet.create({
   },
   planTitle: { ...typography.subtitle, color: colors.text },
   badge: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.text,
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,
     borderRadius: 999,
@@ -314,7 +325,7 @@ const styles = StyleSheet.create({
   badgeText: { ...typography.small, color: colors.white },
   price: {
     ...typography.bodyStrong,
-    color: colors.primaryDark,
+    color: colors.text,
     marginTop: spacing.sm,
   },
   detail: {
@@ -322,10 +333,15 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginTop: 4,
   },
+  yearHint: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
   fine: {
     ...typography.caption,
     color: colors.textMuted,
     textAlign: 'center',
-    marginTop: spacing.md,
+    marginTop: spacing.lg,
   },
 });

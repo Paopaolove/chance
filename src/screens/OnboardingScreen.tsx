@@ -1,99 +1,181 @@
+import { demoLabel, demoText, isDemoEnabled } from '../utils/devMode';
+import { Ionicons } from '@expo/vector-icons';
 import React, { useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
-  Image,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../components/Button';
-import { CustomFiltersEditor } from '../components/CustomFiltersEditor';
+import { PillsWithOther } from '../components/PillsWithOther';
 import { useChance } from '../data/ChanceContext';
-import {
-  INTEREST_SUGGESTIONS,
-  SUGGESTED_INTERESTS_MAX,
-  SUGGESTED_INTERESTS_MIN,
-  isValidFrPhone,
-} from '../data/interests';
 import { PARIS_NEIGHBORHOODS } from '../data/neighborhoods';
-import { AuthProvider, Gender } from '../data/types';
+import { AuthProvider } from '../data/types';
 import { colors, fonts, radius, spacing, typography } from '../theme';
-import { pickProfilePhoto } from '../utils/pickProfilePhoto';
+import { clearPendingResume, takePendingResume } from '../navigation/accountGate';
+import { navigationRef } from '../navigation/navigationRef';
+import { AGE_REQUIRED_HINT, AGE_UNDERAGE_HINT, parseAdultAge } from '../utils/age';
 
 const { width } = Dimensions.get('window');
 
-const slides = [
+/**
+ * 3 slides avant le tunnel : grand titre 34 à gauche (« partager. » / « Moment » en accent,
+ * slide 2 sans mot en couleur),
+ * beaucoup d’air. Rien sur la caution / les 10 min / le joker ici (c’est dans
+ * « Comment ça marche », plus loin dans le tunnel).
+ */
+type SlideLine = {
+  /** Mot en gras en début de ligne (ex. « Sport. »). */
+  lead?: string;
+  text: string;
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
+  /** Ligne mise à part (plus d’espace avant). */
+  apart?: boolean;
+};
+
+const slides: {
+  key: string;
+  titleBefore: string;
+  titleGreen: string;
+  titleAfter: string;
+  lines: SlideLine[];
+}[] = [
   {
     key: '1',
-    titlePrefix: 'Une place pour ',
-    titleBold: 'toi',
-    titleSuffix: '.',
-    body: 'Un repas, un verre, une expo. Partage le moment.',
+    titleBefore: 'Un moment à ',
+    titleGreen: 'partager.',
+    titleAfter: '',
+    lines: [
+      { text: 'Pas de fil sans fin, pas de swipe.' },
+      { text: 'L’échange d’abord.', apart: true },
+      { text: 'Personne à convoiter.' },
+      { text: 'Un moment à partager.' },
+    ],
   },
   {
     key: '2',
-    titlePrefix: 'Une vraie ',
-    titleBold: 'rencontre',
-    titleSuffix: '.',
-    body:
-      'Pas de fil sans fin.\nPas de swipe.\nUne vraie rencontre autour d’une table, d’un bar ou d’une sortie.',
+    titleBefore: 'Autour d’une ',
+    titleGreen: 'table',
+    titleAfter: '. Ou pas.',
+    lines: [
+      { lead: 'Sport.', text: 'Foot, course, salle.', icon: 'football-outline' },
+      { lead: 'Culture.', text: 'Expo, théâtre, concert.', icon: 'ticket-outline' },
+      { lead: 'Table.', text: 'Resto, bar.', icon: 'restaurant-outline' },
+      { text: 'Une rencontre, pas un rencard.', apart: true },
+    ],
   },
   {
     key: '3',
-    titlePrefix: 'Laisse une ',
-    titleBold: 'Chance',
-    titleSuffix: '',
-    body: 'Crée une sortie. Ou rejoins-en une. Le premier mois est ouvert.',
+    titleBefore: 'Prends un ',
+    titleGreen: 'Moment',
+    titleAfter: '.',
+    lines: [
+      { text: 'Propose un moment. Ou rejoins-en un.' },
+      { text: 'Le premier mois est offert.' },
+    ],
   },
 ];
 
-const genders: { id: Gender; label: string }[] = [
-  { id: 'femme', label: 'Femme' },
-  { id: 'homme', label: 'Homme' },
-  { id: 'autre', label: 'Autre' },
-];
+/**
+ * Tunnel court après les slides : 4 étapes, rien de plus.
+ * 1. Compte (Apple / Google / e-mail, démo) → 2. Prénom + âge →
+ * 3. Quartier → 4. Règles (« Comment ça marche ») → l’app (Autour de toi).
+ * Photo, téléphone, genre, intérêts : demandés plus tard (Profil, premier
+ * moment, option « Femmes uniquement »).
+ */
+type Step = 'slides' | 'account' | 'email' | 'identity' | 'neighborhood' | 'rules';
 
-type Step =
-  | 'slides'
-  | 'account'
-  | 'email'
-  | 'phone'
-  | 'gender'
-  | 'photo'
-  | 'profile'
-  | 'interests'
-  | 'rules'
-  | 'neighborhood'
-  | 'cta';
+const TUNNEL_STEPS = 4;
 
+/** Indicateur discret « 1/4 » + 4 barres (encre / liseré, pas d’orange). */
+function StepBars({
+  current,
+  onBack,
+}: {
+  current: 1 | 2 | 3 | 4;
+  onBack?: () => void;
+}) {
+  return (
+    <View style={styles.stepHeader}>
+      <View style={styles.stepHeaderTop}>
+        <Text style={styles.brand}>Moment</Text>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Retour"
+          >
+            <Text style={styles.backLink}>Retour</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <View
+        style={styles.stepBarsRow}
+        accessible
+        accessibilityLabel={`Étape ${current} sur ${TUNNEL_STEPS}`}
+      >
+        <View style={styles.stepBars}>
+          {Array.from({ length: TUNNEL_STEPS }, (_, i) => (
+            <View
+              key={i}
+              style={[styles.stepBar, i < current && styles.stepBarOn]}
+            />
+          ))}
+        </View>
+        <Text style={styles.stepCount}>
+          {current}/{TUNNEL_STEPS}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** Slides seules : « Commencer » ouvre l’app (fil visible sans compte). */
 export function OnboardingScreen() {
-  const { completeOnboarding } = useChance();
+  return <OnboardingFlow mode="slides" />;
+}
+
+/** Tunnel de compte, demandé au moment de rejoindre ou de proposer. */
+export function AccountScreen() {
+  return <OnboardingFlow mode="account" />;
+}
+
+function OnboardingFlow({ mode }: { mode: 'slides' | 'account' }) {
+  const { completeOnboarding, markSlidesSeen } = useChance();
   const [index, setIndex] = useState(0);
-  const [step, setStep] = useState<Step>('slides');
+  const [step, setStep] = useState<Step>(mode === 'slides' ? 'slides' : 'account');
+
+  /** Quitter le tunnel sans compte : retour à l’écran d’origine. */
+  const closeAccount = () => {
+    clearPendingResume();
+    if (navigationRef.isReady() && navigationRef.canGoBack()) {
+      navigationRef.goBack();
+    }
+  };
   const [authProvider, setAuthProvider] = useState<AuthProvider | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [phone, setPhone] = useState('');
-  const [gender, setGender] = useState<Gender | null>(null);
-  const [womenOnlyPreference, setWomenOnlyPreference] = useState(false);
-  const [photoUri, setPhotoUri] = useState<string | undefined>();
   const [firstName, setFirstName] = useState('');
-  const [bio, setBio] = useState('');
-  const [interests, setInterests] = useState<string[]>([]);
-  const [customFilters, setCustomFilters] = useState<string[]>([]);
+  const [ageText, setAgeText] = useState('');
   const [acceptedRules, setAcceptedRules] = useState(false);
   const [absencesExpanded, setAbsencesExpanded] = useState(false);
   const [neighborhood, setNeighborhood] = useState('');
   const [error, setError] = useState('');
   const listRef = useRef<FlatList>(null);
+
+  const go = (next: Step) => {
+    setError('');
+    setStep(next);
+  };
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     setIndex(Math.round(e.nativeEvent.contentOffset.x / width));
@@ -104,7 +186,8 @@ export function OnboardingScreen() {
       listRef.current?.scrollToIndex({ index: index + 1, animated: true });
       return;
     }
-    setStep('account');
+    // Fil avant le compte : on entre dans l’app sans inscription.
+    markSlidesSeen();
   };
 
   const chooseAuth = (provider: AuthProvider) => {
@@ -118,7 +201,7 @@ export function OnboardingScreen() {
     setEmail(
       provider === 'apple' ? 'toi@icloud.com' : 'toi@gmail.com',
     );
-    setStep('phone');
+    setStep('identity');
   };
 
   const continueEmail = () => {
@@ -128,83 +211,30 @@ export function OnboardingScreen() {
       return;
     }
     if (password.trim().length < 4) {
-      setError('Mot de passe démo : au moins 4 caractères.');
+      setError(demoText('Mot de passe démo : au moins 4 caractères.', 'Mot de passe : au moins 4 caractères.'));
       return;
     }
     setError('');
     setAuthProvider('email');
-    setStep('phone');
+    setStep('identity');
   };
 
-  const continuePhone = () => {
-    if (!isValidFrPhone(phone)) {
-      setError('Numéro FR invalide (ex. 06 12 34 56 78 ou +33 6…).');
-      return;
-    }
-    setError('');
-    setStep('gender');
-  };
-
-  const continueGender = () => {
-    if (!gender) {
-      setError('Choisis ton genre.');
-      return;
-    }
-    setError('');
-    if (gender !== 'femme') {
-      setWomenOnlyPreference(false);
-    }
-    setStep('photo');
-  };
-
-  const onPickPhoto = async () => {
-    const uri = await pickProfilePhoto();
-    if (uri) setPhotoUri(uri);
-  };
-
-  const continueProfile = () => {
+  const continueIdentity = () => {
     if (!firstName.trim()) {
       setError('Indique ton prénom.');
       return;
     }
-    setError('');
-    setStep('interests');
-  };
-
-  const skipBio = () => {
-    if (!firstName.trim()) {
-      setError('Indique ton prénom.');
+    const age = parseAdultAge(ageText);
+    if (age == null) {
+      const n = Number.parseInt(ageText.trim(), 10);
+      if (Number.isFinite(n) && n < 18) {
+        setError(AGE_UNDERAGE_HINT);
+      } else {
+        setError(AGE_REQUIRED_HINT);
+      }
       return;
     }
-    setBio('');
-    setError('');
-    setStep('interests');
-  };
-
-  const toggleInterest = (interest: string) => {
-    setInterests((prev) => {
-      if (prev.includes(interest)) {
-        setError('');
-        return prev.filter((i) => i !== interest);
-      }
-      if (prev.length >= SUGGESTED_INTERESTS_MAX) {
-        setError(
-          `Tu peux en choisir jusqu’à ${SUGGESTED_INTERESTS_MAX} dans la liste — ou crée le tien juste en dessous.`,
-        );
-        return prev;
-      }
-      setError('');
-      return [...prev, interest];
-    });
-  };
-
-  const continueRules = () => {
-    if (!acceptedRules) {
-      setError('Coche la case pour confirmer que tu as compris.');
-      return;
-    }
-    setError('');
-    setStep('neighborhood');
+    go('neighborhood');
   };
 
   const continueNeighborhood = () => {
@@ -212,51 +242,73 @@ export function OnboardingScreen() {
       setError('Indique ton quartier.');
       return;
     }
-    setError('');
-    setStep('cta');
+    go('rules');
   };
 
-  const finish = (intent: 'feed' | 'dispo') => {
-    if (!authProvider || !gender) return;
+  /** Règles comprises → directement dans l’app (Autour de toi). */
+  const continueRules = () => {
+    if (!acceptedRules) {
+      setError('Coche la case pour confirmer que tu as compris.');
+      return;
+    }
+    if (!authProvider) {
+      go('account');
+      return;
+    }
+    const age = parseAdultAge(ageText);
+    if (age == null || !firstName.trim()) {
+      go('identity');
+      return;
+    }
+    if (!neighborhood.trim()) {
+      go('neighborhood');
+      return;
+    }
+    setError('');
     completeOnboarding({
       firstName: firstName.trim(),
-      gender,
+      age,
       neighborhood: neighborhood.trim(),
-      bio: bio.trim(),
-      interests,
-      customFilters,
-      photoUri,
-      phone: phone.trim(),
       authProvider,
       email: email.trim().toLowerCase() || undefined,
-      womenOnlyPreference: gender === 'femme' ? womenOnlyPreference : false,
-      entryIntent: intent,
-      dispoSoir: intent === 'dispo',
+      entryIntent: 'feed',
     });
+    // Retour à l’écran d’origine, puis reprise de l’action tentée.
+    const resume = takePendingResume();
+    if (navigationRef.isReady() && navigationRef.canGoBack()) {
+      navigationRef.goBack();
+    }
+    if (resume) setTimeout(resume, 50);
   };
 
   if (step === 'account') {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.wrap}>
-          <Text style={styles.brand}>Chance</Text>
+          <StepBars current={1} onBack={closeAccount} />
           <Text style={styles.title}>Crée ton compte</Text>
           <Text style={styles.hint}>
-            Connexion démo — Apple / Google / e-mail (aucune donnée envoyée).
+            Pour proposer ou rejoindre un moment.
+          </Text>
+          <Text style={styles.hint}>
+            {demoText(
+              'Connexion simulée (démo) — Apple / Google / e-mail. Ce n’est pas une vraie authentification : aucune donnée n’est envoyée.',
+              'Choisis comment te connecter : Apple, Google ou e-mail.',
+            )}
           </Text>
           <Button
-            title="Continuer avec Apple"
+            title={demoLabel('Continuer avec Apple (démo)')}
             onPress={() => chooseAuth('apple')}
             style={styles.cta}
           />
           <Button
-            title="Continuer avec Google"
+            title={demoLabel('Continuer avec Google (démo)')}
             variant="secondary"
             onPress={() => chooseAuth('google')}
             style={styles.secondary}
           />
           <Button
-            title="Continuer avec e-mail"
+            title={demoLabel('Continuer avec e-mail (démo)')}
             variant="ghost"
             onPress={() => chooseAuth('email')}
             style={styles.secondary}
@@ -269,12 +321,20 @@ export function OnboardingScreen() {
   if (step === 'email') {
     return (
       <SafeAreaView style={styles.safe}>
-        <View style={styles.wrap}>
-          <Text style={styles.brand}>Chance</Text>
+        <ScrollView
+          contentContainerStyle={styles.wrapScroll}
+          keyboardShouldPersistTaps="handled"
+        >
+          <StepBars current={1} onBack={() => go('account')} />
           <Text style={styles.title}>E-mail</Text>
-          <Text style={styles.hint}>Démo locale : rien n’est envoyé.</Text>
+          {/* 25/10 · Lot C : mention démo, développement seulement. */}
+          {isDemoEnabled() ? (
+            <Text style={styles.hint}>Démo locale : rien n’est envoyé.</Text>
+          ) : null}
           <Text style={styles.label}>E-mail</Text>
           <TextInput
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
             style={styles.input}
             value={email}
             onChangeText={setEmail}
@@ -286,6 +346,8 @@ export function OnboardingScreen() {
           />
           <Text style={styles.label}>Mot de passe</Text>
           <TextInput
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
             style={styles.input}
             value={password}
             onChangeText={setPassword}
@@ -295,231 +357,111 @@ export function OnboardingScreen() {
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Button title="Continuer" onPress={continueEmail} style={styles.cta} />
-          <Button
-            title="Retour"
-            variant="ghost"
-            onPress={() => {
-              setError('');
-              setStep('account');
-            }}
-            style={styles.secondary}
-          />
-        </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
 
-  if (step === 'phone') {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.wrap}>
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Ton numéro</Text>
-          <Text style={styles.hint}>
-            Obligatoire pour la sécurité et les rappels. Format France.
-          </Text>
-          <Text style={styles.label}>Téléphone *</Text>
-          <TextInput
-            style={styles.input}
-            value={phone}
-            onChangeText={setPhone}
-            placeholder="06 12 34 56 78"
-            placeholderTextColor={colors.textMuted}
-            keyboardType="phone-pad"
-            autoComplete="tel"
-          />
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Button title="Continuer" onPress={continuePhone} style={styles.cta} />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === 'gender') {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.wrap}>
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Genre</Text>
-          <Text style={styles.hint}>
-            Sert à la sécurité, pas au matching dating. Si tu es une femme,
-            option Femmes uniquement.
-          </Text>
-          <View style={styles.row}>
-            {genders.map((g) => (
-              <Button
-                key={g.id}
-                title={g.label}
-                variant={gender === g.id ? 'primary' : 'ghost'}
-                onPress={() => {
-                  setGender(g.id);
-                  if (g.id !== 'femme') setWomenOnlyPreference(false);
-                }}
-                style={styles.chipBtn}
-              />
-            ))}
-          </View>
-          {gender === 'femme' ? (
-            <View style={styles.toggleCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.toggleLabel}>Femmes uniquement</Text>
-                <Text style={styles.toggleHint}>
-                  S’applique à tes annonces et / ou demandes.
-                </Text>
-              </View>
-              <Switch
-                value={womenOnlyPreference}
-                onValueChange={setWomenOnlyPreference}
-                trackColor={{ true: colors.primarySoft, false: colors.border }}
-                thumbColor={
-                  womenOnlyPreference ? colors.primary : colors.surface
-                }
-              />
-            </View>
-          ) : null}
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Button
-            title="Continuer"
-            onPress={continueGender}
-            style={styles.cta}
-          />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === 'photo') {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.wrap}>
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Une photo</Text>
-          <Text style={styles.hint}>
-            Optionnelle — tu pourras l’ajouter plus tard.
-          </Text>
-          <Pressable onPress={onPickPhoto} style={styles.photoBox}>
-            {photoUri ? (
-              <Image source={{ uri: photoUri }} style={styles.photoImg} />
-            ) : (
-              <Text style={styles.photoPlaceholder}>Ajouter une photo</Text>
-            )}
-          </Pressable>
-          <Button title="Choisir une photo" onPress={onPickPhoto} style={styles.cta} />
-          <Button
-            title={photoUri ? 'Continuer' : 'Passer'}
-            variant={photoUri ? 'primary' : 'ghost'}
-            onPress={() => setStep('profile')}
-            style={styles.secondary}
-          />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === 'profile') {
+  if (step === 'identity') {
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView
           contentContainerStyle={styles.wrapScroll}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Prénom & bio</Text>
+          <StepBars
+            current={2}
+            onBack={() => go(authProvider === 'email' ? 'email' : 'account')}
+          />
+          <Text style={styles.title}>Toi, en deux mots</Text>
           <Text style={styles.hint}>
-            Le prénom est obligatoire. La bio, tu peux la passer.
+            Ton prénom, pour qu’on sache comment t’appeler. Ton âge, parce que
+            Moment est réservé aux 18 ans et plus.
           </Text>
-          <Text style={styles.label}>Prénom *</Text>
+          <Text style={styles.label}>Prénom</Text>
           <TextInput
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
             style={styles.input}
             value={firstName}
-            onChangeText={setFirstName}
+            onChangeText={(t) => {
+              setFirstName(t);
+              if (error) setError('');
+            }}
             placeholder="Alex"
             placeholderTextColor={colors.textMuted}
+            autoCapitalize="words"
+            autoComplete="given-name"
+            textContentType="givenName"
+            returnKeyType="next"
           />
-          <Text style={styles.label}>Bio</Text>
+          <Text style={styles.label}>Âge</Text>
           <TextInput
-            style={[styles.input, styles.multiline]}
-            value={bio}
-            onChangeText={setBio}
-            placeholder="Qui es-tu, qu’est-ce que tu aimes faire à Paris…"
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
+            style={[styles.input, styles.inputAge]}
+            value={ageText}
+            onChangeText={(t) => {
+              setAgeText(t);
+              if (error) setError('');
+            }}
+            placeholder="Ex. 29"
             placeholderTextColor={colors.textMuted}
-            multiline
+            keyboardType="number-pad"
+            maxLength={2}
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Button
             title="Continuer"
-            onPress={continueProfile}
+            onPress={continueIdentity}
             style={styles.cta}
-          />
-          <Button
-            title="Passer"
-            variant="ghost"
-            onPress={skipBio}
-            style={styles.secondary}
           />
         </ScrollView>
       </SafeAreaView>
     );
   }
 
-  if (step === 'interests') {
+  if (step === 'neighborhood') {
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView
           contentContainerStyle={styles.wrapScroll}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Centres d’intérêt</Text>
+          <StepBars current={3} onBack={() => go('identity')} />
+          <Text style={styles.title}>Ton quartier</Text>
           <Text style={styles.hint}>
-            Optionnel — suggéré {SUGGESTED_INTERESTS_MIN} à{' '}
-            {SUGGESTED_INTERESTS_MAX}. Tu peux passer.
+            Pas de GPS continu. Choisis un quartier ou écris le tien.
           </Text>
-          <View style={styles.chips}>
-            {INTEREST_SUGGESTIONS.map((interest) => {
-              const selected = interests.includes(interest);
-              return (
-                <Pressable
-                  key={interest}
-                  onPress={() => toggleInterest(interest)}
-                  style={[styles.chip, selected && styles.chipOn]}
-                >
-                  <Text
-                    style={[styles.chipText, selected && styles.chipTextOn]}
-                  >
-                    {interest}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.counter}>
-            {interests.length}/{SUGGESTED_INTERESTS_MAX}
-          </Text>
-          <CustomFiltersEditor
-            value={customFilters}
-            onChange={setCustomFilters}
-            label="Créer un centre d’intérêt"
+          <PillsWithOther
+            options={PARIS_NEIGHBORHOODS.map((q) => ({ id: q as string, label: q }))}
+            selected={neighborhood}
+            onSelect={(q) => {
+              setNeighborhood(q);
+              setError('');
+            }}
+            otherActive={
+              neighborhood.trim() !== '' &&
+              !(PARIS_NEIGHBORHOODS as readonly string[]).includes(neighborhood)
+            }
+            otherValue={
+              (PARIS_NEIGHBORHOODS as readonly string[]).includes(neighborhood)
+                ? ''
+                : neighborhood
+            }
+            onChangeOther={(t) => {
+              setNeighborhood(t);
+              setError('');
+            }}
+            placeholder="ex. Batignolles"
+            maxLength={40}
+            accessibilityLabel="Autre quartier"
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Button
             title="Continuer"
-            onPress={() => {
-              setError('');
-              setStep('rules');
-            }}
+            onPress={continueNeighborhood}
             style={styles.cta}
-          />
-          <Button
-            title="Passer"
-            variant="ghost"
-            onPress={() => {
-              setInterests([]);
-              setCustomFilters([]);
-              setError('');
-              setStep('rules');
-            }}
-            style={styles.secondary}
           />
         </ScrollView>
       </SafeAreaView>
@@ -527,33 +469,48 @@ export function OnboardingScreen() {
   }
 
   if (step === 'rules') {
-    const steps = [
-      'Tu poses une sortie, ou tu en rejoins une.',
-      'Si on t’accepte, tu as 10 minutes pour confirmer.',
-      'À la confirmation, 20 € sont bloqués. Rendus si tu viens.',
-      'Le chat s’ouvre 1 heure avant. Pas avant.',
+    const steps: { text: string; caption?: string }[] = [
+      {
+        text:
+          'Tu proposes un moment, jusqu’à un montant que tu choisis — ou tu en rejoins un.',
+        caption:
+          'Un foot, le créneau. Rien à régler.\nUne expo, une place. Rien à régler.\nUn dîner, un verre. Tu invites pour 20 €. Tu règles sur place.',
+      },
+      {
+        text: 'Si on t’accepte, tu as 10 minutes pour dire oui.',
+      },
+      {
+        text:
+          'Tu laisses 20 € de caution : c’est ton engagement à venir, pas le repas.',
+        caption: 'On te les rend si tu es là.',
+      },
+      {
+        text: 'Vous vous écrivez seulement 1 heure avant.',
+      },
     ];
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView contentContainerStyle={styles.wrapScroll}>
-          <Text style={styles.brand}>Chance</Text>
+          <StepBars current={4} onBack={() => go('neighborhood')} />
           <Text style={styles.title}>Comment ça marche</Text>
           <View style={styles.disclaimerBox}>
             <Text style={styles.disclaimerLead}>
-              Chance n’est pas un site de rencontre.
+              Une rencontre, pas un rencard.
             </Text>
             <Text style={styles.disclaimerLead}>
-              On ne swipe pas, on ne cherche pas un match.
-            </Text>
-            <Text style={styles.disclaimerLead}>
-              On partage une table, un verre ou une sortie.
+              On ne swipe pas. On ne cherche pas quelqu’un.
             </Text>
           </View>
           <View style={styles.stepsBox}>
-            {steps.map((line, i) => (
+            {steps.map((item, i) => (
               <View key={i} style={styles.stepRow}>
                 <Text style={styles.stepNum}>{i + 1}.</Text>
-                <Text style={styles.stepText}>{line}</Text>
+                <View style={styles.stepBody}>
+                  <Text style={styles.stepText}>{item.text}</Text>
+                  {item.caption ? (
+                    <Text style={styles.stepCaption}>{item.caption}</Text>
+                  ) : null}
+                </View>
               </View>
             ))}
           </View>
@@ -563,7 +520,7 @@ export function OnboardingScreen() {
             accessibilityRole="button"
             accessibilityState={{ expanded: absencesExpanded }}
           >
-            <Text style={styles.accordionTitle}>Conditions d’absence</Text>
+            <Text style={styles.accordionTitle}>Annulation et imprévu</Text>
             <Text style={styles.accordionChevron}>
               {absencesExpanded ? '▴' : '▾'}
             </Text>
@@ -571,22 +528,47 @@ export function OnboardingScreen() {
           {absencesExpanded ? (
             <View style={styles.rulesBox}>
               <Text style={styles.rulesLine}>
-                • Annulation au moins 3h avant → caution rendue.
+                La caution de 20 €, c’est ton engagement à venir.
               </Text>
               <Text style={styles.rulesLine}>
-                • Annulation trop tard ou absence → caution perdue.
+                Ce n’est pas l’addition du restaurant, ni l’abonnement Moment.
+              </Text>
+              <Text style={styles.rulesLine}>Si tu es là, on te la rend.</Text>
+              <Text style={[styles.rulesLine, styles.rulesGap]}>
+                Si tu annules au moins 1 heure avant, on te la rend aussi.
               </Text>
               <Text style={styles.rulesLine}>
-                • Un imprévu peut être signalé (avec une raison). Il ne lève la
-                caution que si l’hôte accepte.
+                Si tu annules trop tard ou tu ne viens pas, tu la perds :
               </Text>
               <Text style={styles.rulesLine}>
-                • Deux absences → perte de priorité, puis le compte peut être
-                fermé.
+                6,90 € pour Moment, 13,10 € pour l’hôte.
               </Text>
               <Text style={styles.rulesLine}>
-                • L’hôte ne vient pas → 1 avertissement, 2e fois compte fermé.
-                Les autres récupèrent la caution.
+                Chez un lieu partenaire : les 20 € entiers au lieu.
+              </Text>
+              <Text style={[styles.rulesLine, styles.rulesGap]}>
+                Un imprévu, tu peux le signaler une fois par moment, avec une
+                phrase.
+              </Text>
+              <Text style={styles.rulesLine}>
+                Si l’hôte accepte : caution rendue, ce n’est pas une absence.
+              </Text>
+              <Text style={[styles.rulesLine, styles.rulesGap]}>
+                Tu as un joker par mois.
+              </Text>
+              <Text style={styles.rulesLine}>
+                Même si l’hôte refuse, le joker rend la caution et ce n’est pas
+                une absence. L’hôte ne touche rien.
+              </Text>
+              <Text style={[styles.rulesLine, styles.rulesGap]}>
+                Deux absences : tu passes après les autres.
+              </Text>
+              <Text style={styles.rulesLine}>
+                Au bout de trois, le compte est fermé.
+              </Text>
+              <Text style={[styles.rulesLine, styles.rulesGap]}>
+                Si c’est l’hôte qui ne vient pas : un avertissement. La seconde
+                fois, le compte est fermé. Les invités récupèrent leur caution.
               </Text>
             </View>
           ) : null}
@@ -602,7 +584,7 @@ export function OnboardingScreen() {
               ) : null}
             </View>
             <Text style={styles.acceptText}>
-              J’ai compris les règles et l’essai d’1 mois.
+              J’ai compris les règles et l’essai d’un mois.
             </Text>
           </Pressable>
           {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -616,93 +598,10 @@ export function OnboardingScreen() {
     );
   }
 
-  if (step === 'neighborhood') {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.wrapScroll}>
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Ton quartier</Text>
-          <Text style={styles.hint}>
-            Pas de GPS continu. Choisis un quartier ou écris le tien.
-          </Text>
-          <View style={styles.chips}>
-            {PARIS_NEIGHBORHOODS.map((q) => {
-              const selected = neighborhood === q;
-              return (
-                <Pressable
-                  key={q}
-                  onPress={() => {
-                    setNeighborhood(q);
-                    setError('');
-                  }}
-                  style={[styles.chip, selected && styles.chipOn]}
-                >
-                  <Text
-                    style={[styles.chipText, selected && styles.chipTextOn]}
-                  >
-                    {q}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.label}>Autre quartier</Text>
-          <TextInput
-            style={styles.input}
-            value={
-              (PARIS_NEIGHBORHOODS as readonly string[]).includes(neighborhood)
-                ? ''
-                : neighborhood
-            }
-            onChangeText={(t) => {
-              setNeighborhood(t);
-              setError('');
-            }}
-            placeholder="Écris ton quartier…"
-            placeholderTextColor={colors.textMuted}
-            autoCorrect={false}
-          />
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Button
-            title="Continuer"
-            onPress={continueNeighborhood}
-            style={styles.cta}
-          />
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === 'cta') {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.wrap}>
-          <Text style={styles.brand}>Chance</Text>
-          <Text style={styles.title}>Prêt ?</Text>
-          <Text style={styles.hint}>
-            Dispo ce soir pour une sortie improvisée, ou parcours les
-            annonces autour de toi.
-          </Text>
-          <Button
-            title="Dispo ce soir"
-            onPress={() => finish('dispo')}
-            style={styles.cta}
-          />
-          <Button
-            title="Voir les annonces"
-            variant="secondary"
-            onPress={() => finish('feed')}
-            style={styles.secondary}
-          />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
-        <Text style={styles.brand}>Chance</Text>
+        <Text style={styles.brand}>Moment</Text>
       </View>
       <FlatList
         ref={listRef}
@@ -711,18 +610,53 @@ export function OnboardingScreen() {
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         onScroll={onScroll}
+        scrollEventThrottle={16}
         keyExtractor={(item) => item.key}
         renderItem={({ item }) => (
-          <View style={[styles.slide, { width }]}>
-            <Text style={styles.slideTitle}>
-              <Text style={styles.slideTitlePlain}>{item.titlePrefix}</Text>
-              <Text style={styles.slideTitleBold}>{item.titleBold}</Text>
-              {item.titleSuffix ? (
-                <Text style={styles.slideTitlePlain}>{item.titleSuffix}</Text>
+          <ScrollView
+            style={{ width }}
+            contentContainerStyle={styles.slide}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+          >
+            <Text style={styles.slideTitle} accessibilityRole="header">
+              {item.titleBefore}
+              {item.titleGreen ? (
+                <Text
+                  style={[
+                    styles.slideTitleGreen,
+                    item.titleGreen === 'Moment' && styles.slideTitleBrand,
+                  ]}
+                >
+                  {item.titleGreen}
+                </Text>
               ) : null}
+              {item.titleAfter}
             </Text>
-            <Text style={styles.slideBody}>{item.body}</Text>
-          </View>
+            <View style={styles.slideLines}>
+              {item.lines.map((line: SlideLine) => (
+                <View
+                  key={line.text}
+                  style={[styles.slideLineRow, line.apart && styles.slideLineApart]}
+                >
+                  {line.icon ? (
+                    <Ionicons
+                      name={line.icon}
+                      size={22}
+                      color={colors.text}
+                      style={styles.slideLineIcon}
+                    />
+                  ) : null}
+                  <Text style={styles.slideLine}>
+                    {line.lead ? (
+                      <Text style={styles.slideLineLead}>{`${line.lead} `}</Text>
+                    ) : null}
+                    {line.text}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
         )}
       />
       <View style={styles.footer}>
@@ -745,34 +679,52 @@ export function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  header: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
+  header: { paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   brand: {
     ...typography.subtitle,
-    color: colors.primary,
-    fontFamily: fonts.bold,
+    color: colors.text,
+    fontFamily: fonts.brand,
+    letterSpacing: -0.4,
   },
   slide: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xxxl,
+    flexGrow: 1,
     justifyContent: 'center',
+    paddingHorizontal: spacing.screen,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.block,
   },
   slideTitle: {
     ...typography.hero,
     color: colors.text,
-    marginBottom: spacing.lg,
+    textAlign: 'left',
+    marginBottom: spacing.block,
   },
-  slideTitlePlain: {
-    fontFamily: fonts.semiBold,
-    color: colors.text,
-  },
-  slideTitleBold: {
+  slideTitleGreen: {
     fontFamily: fonts.bold,
     color: colors.primary,
   },
-  slideBody: {
+  /** Mot-symbole uniquement */
+  slideTitleBrand: {
+    fontFamily: fonts.brand,
+    color: colors.text,
+  },
+  slideLines: { gap: spacing.md },
+  slideLineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  slideLineApart: { marginTop: spacing.lg },
+  slideLineIcon: { width: 24 },
+  slideLine: {
     ...typography.body,
     color: colors.textSecondary,
-    maxWidth: 320,
+    textAlign: 'left',
+    flexShrink: 1,
+  },
+  slideLineLead: {
+    fontFamily: fonts.bold,
+    color: colors.text,
   },
   footer: {
     paddingHorizontal: spacing.xl,
@@ -780,18 +732,53 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
   },
   dots: { flexDirection: 'row', gap: 8, justifyContent: 'center' },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.border },
-  dotActive: { backgroundColor: colors.primary, width: 20 },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.text,
+    opacity: 0.25,
+  },
+  dotActive: { backgroundColor: colors.text, width: 20, opacity: 1 },
   wrap: { flex: 1, paddingHorizontal: spacing.xl, paddingTop: spacing.xl },
   wrapScroll: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.xl,
     paddingBottom: spacing.xxxl,
   },
+  stepHeader: { gap: spacing.md },
+  stepHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  backLink: {
+    ...typography.bodyStrong,
+    color: colors.textSecondary,
+  },
+  stepBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  stepBars: { flex: 1, flexDirection: 'row', gap: 6 },
+  stepBar: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+  },
+  stepBarOn: { backgroundColor: colors.text },
+  stepCount: {
+    ...typography.small,
+    color: colors.textSecondary,
+    minWidth: 28,
+    textAlign: 'right',
+  },
   title: {
     ...typography.title,
     color: colors.text,
-    marginTop: spacing.xl,
+    marginTop: spacing.xxl,
     marginBottom: spacing.sm,
   },
   hint: {
@@ -815,78 +802,15 @@ const styles = StyleSheet.create({
     ...typography.body,
     color: colors.text,
   },
-  multiline: { minHeight: 110, textAlignVertical: 'top' },
-  counter: {
-    ...typography.small,
-    color: colors.textMuted,
-    textAlign: 'right',
-    marginTop: 4,
-  },
-  row: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
-  chipBtn: { paddingHorizontal: spacing.md, minHeight: 44 },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  chip: {
-    backgroundColor: colors.chip,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    borderRadius: radius.full,
-  },
-  chipOn: { backgroundColor: colors.primary },
-  chipText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-  },
-  chipTextOn: { color: colors.white },
+  inputAge: { width: 120 },
   cta: { marginTop: spacing.xxl },
   secondary: { marginTop: spacing.md },
   error: { ...typography.caption, color: colors.danger, marginTop: spacing.md },
-  toggleCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginTop: spacing.xl,
-    padding: spacing.lg,
+  disclaimerBox: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-  },
-  toggleLabel: { ...typography.bodyStrong, color: colors.text },
-  toggleHint: {
-    ...typography.caption,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-  photoBox: {
-    alignSelf: 'center',
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    marginTop: spacing.lg,
-  },
-  photoImg: { width: 140, height: 140 },
-  photoPlaceholder: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center',
-    paddingHorizontal: spacing.md,
-  },
-  disclaimerBox: {
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.primary,
     padding: spacing.lg,
     gap: spacing.sm,
     marginBottom: spacing.xl,
@@ -898,14 +822,10 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontFamily: fonts.semiBold,
   },
+  /** Étapes en texte numéroté, directement sur le fond (pas de carte). */
   stepsBox: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
     gap: spacing.lg,
-    marginBottom: spacing.xl,
+    marginBottom: spacing.block,
   },
   stepRow: {
     flexDirection: 'row',
@@ -916,16 +836,23 @@ const styles = StyleSheet.create({
     ...typography.subtitle,
     fontSize: 22,
     lineHeight: 30,
-    color: colors.primary,
+    color: colors.text,
     fontFamily: fonts.bold,
     minWidth: 28,
+  },
+  stepBody: {
+    flex: 1,
+    gap: spacing.xs,
   },
   stepText: {
     ...typography.subtitle,
     fontSize: 20,
     lineHeight: 28,
     color: colors.text,
-    flex: 1,
+  },
+  stepCaption: {
+    ...typography.caption,
+    color: colors.textSecondary,
   },
   accordionHeader: {
     flexDirection: 'row',
@@ -945,7 +872,7 @@ const styles = StyleSheet.create({
   },
   accordionChevron: {
     ...typography.subtitle,
-    color: colors.primary,
+    color: colors.textSecondary,
   },
   rulesBox: {
     backgroundColor: colors.surface,
@@ -957,6 +884,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xl,
   },
   rulesLine: { ...typography.body, color: colors.textSecondary },
+  rulesGap: { marginTop: spacing.md },
   acceptRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -967,6 +895,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 6,
+    backgroundColor: colors.surface,
     borderWidth: 2,
     borderColor: colors.border,
     alignItems: 'center',

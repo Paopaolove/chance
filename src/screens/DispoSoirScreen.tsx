@@ -1,6 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
+import { withAccount } from '../components/GuestGate';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -17,26 +18,79 @@ import { ALL_CATEGORIES, categoryLabels } from '../data/mockOutings';
 import { PARIS_NEIGHBORHOODS } from '../data/neighborhoods';
 import { OutingCategory } from '../data/types';
 import { RootStackParamList } from '../navigation/types';
-import { colors, fonts, radius, shadows, spacing, typography } from '../theme';
+import { colors, fonts, radius, spacing, typography } from '../theme';
 import {
   DISPO_SLOT_OPTIONS,
-  dispoSlotLabel,
-  nextLocalMidnight,
+  computeDispoExpiresAt,
+  dispoSlotCreatePrefill,
+  encodeDispoCustomSlot,
+  frDateInputToYmd,
+  isDispoCustomSlot,
+  isDispoShortcutId,
+  normalizeDispoHhMm,
+  parseDispoCustomSlot,
+  ymdToFrDateInput,
 } from '../utils/dispo';
+import { addParisDays, parisYmd } from '../utils/parisTime';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-const BUDGET_PRESETS = [15, 25, 40] as const;
+function initialSlotState(raw?: string): {
+  slot: string;
+  freeDate: string;
+  freeTime: string;
+  useFree: boolean;
+} {
+  const today = parisYmd(Date.now()) || '';
+  if (raw && isDispoCustomSlot(raw)) {
+    const parsed = parseDispoCustomSlot(raw);
+    if (parsed) {
+      return {
+        slot: raw,
+        freeDate: ymdToFrDateInput(parsed.ymd),
+        freeTime: parsed.hhmm,
+        useFree: true,
+      };
+    }
+  }
+  if (raw && isDispoShortcutId(raw)) {
+    return {
+      slot: raw,
+      freeDate: ymdToFrDateInput(today),
+      freeTime: '',
+      useFree: false,
+    };
+  }
+  // Legacy HH:mm → free time today; flexible / missing → Ce soir
+  if (raw && /^\d{1,2}:\d{2}$/.test(raw)) {
+    return {
+      slot: encodeDispoCustomSlot(today, raw.length === 4 ? `0${raw}` : raw),
+      freeDate: ymdToFrDateInput(today),
+      freeTime: raw.length === 4 ? `0${raw}` : raw,
+      useFree: true,
+    };
+  }
+  return {
+    slot: 'soir',
+    freeDate: ymdToFrDateInput(today),
+    freeTime: '',
+    useFree: false,
+  };
+}
 
-export function DispoSoirScreen() {
+export const DispoSoirScreen = withAccount(DispoSoirScreenInner, 'Dispo');
+
+function DispoSoirScreenInner() {
   const navigation = useNavigation<Nav>();
   const { state, setDispoProfile } = useChance();
   const user = state.currentUser;
 
+  const initial = initialSlotState(user?.dispoSlot);
   const [on, setOn] = useState(!!user?.dispoSoir);
-  const [slot, setSlot] = useState(
-    user?.dispoSlot ?? '19:30',
-  );
+  const [slot, setSlot] = useState(initial.slot);
+  const [useFree, setUseFree] = useState(initial.useFree);
+  const [freeDate, setFreeDate] = useState(initial.freeDate);
+  const [freeTime, setFreeTime] = useState(initial.freeTime);
   const [categories, setCategories] = useState<OutingCategory[]>(
     user?.dispoCategories?.length
       ? [...user.dispoCategories]
@@ -49,9 +103,7 @@ export function DispoSoirScreen() {
     user?.dispoNeighborhood ?? user?.neighborhood ?? 'Le Marais',
   );
   const [showQuartiers, setShowQuartiers] = useState(false);
-  const [budgetMax, setBudgetMax] = useState<number>(
-    user?.dispoBudgetMax ?? 25,
-  );
+  const freeDateRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [topic, setTopic] = useState(user?.dispoTopic ?? '');
   const [exclusions, setExclusions] = useState(
     (user?.dispoExclusions ?? []).join(', '),
@@ -70,6 +122,16 @@ export function DispoSoirScreen() {
     return null;
   }, [on, categories.length]);
 
+  const resolveSlot = (): string | null => {
+    if (useFree) {
+      const ymd = frDateInputToYmd(freeDate);
+      const hhmm = normalizeDispoHhMm(freeTime);
+      if (!ymd || !hhmm) return null;
+      return encodeDispoCustomSlot(ymd, hhmm);
+    }
+    return slot;
+  };
+
   const buildPayload = (forceOn = on) => {
     let nextCats = categories;
     if (forceOn && nextCats.length === 0) {
@@ -80,6 +142,8 @@ export function DispoSoirScreen() {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const resolved = forceOn ? resolveSlot() : null;
+    const effectiveSlot = resolved ?? (forceOn ? 'soir' : null);
     return {
       dispoSoir: forceOn,
       dispoCategories: nextCats,
@@ -87,47 +151,65 @@ export function DispoSoirScreen() {
         forceOn && nextCats.includes('autre')
           ? categoryDetail.trim() || null
           : null,
-      dispoSlot: forceOn ? slot : null,
+      dispoSlot: forceOn ? effectiveSlot : null,
       dispoNeighborhood: forceOn ? quartier : null,
-      dispoBudgetMax: forceOn ? budgetMax : null,
+      dispoBudgetMax: null,
       dispoTopic: forceOn ? topic.trim() || null : null,
       dispoExclusions: forceOn ? (excl.length ? excl : null) : null,
       dispoExpiresAt: forceOn
-        ? nextLocalMidnight().toISOString()
+        ? computeDispoExpiresAt(effectiveSlot).toISOString()
         : null,
     };
   };
 
   const onSave = () => {
     if (on && !quartier.trim()) {
-      Alert.alert('Quartier requis', 'Indique le quartier pour ce soir.');
+      Alert.alert('Quartier requis', 'Indique le quartier.');
       return;
+    }
+    if (on && useFree) {
+      if (!frDateInputToYmd(freeDate) || !normalizeDispoHhMm(freeTime)) {
+        Alert.alert(
+          'Créneau',
+          'Indique un jour (JJ/MM/AAAA) et une heure (HH:mm) valides.',
+        );
+        return;
+      }
     }
     if (on && categories.includes('autre') && !categoryDetail.trim()) {
       Alert.alert(
-        'Précise la sortie',
+        'Précise le moment',
         'Quand tu coches Autre, indique ce que tu as en tête (ex. bowling…).',
       );
       return;
     }
     setDispoProfile(buildPayload());
     Alert.alert(
-      on ? 'Tu es dispo ce soir' : 'Dispo désactivée',
+      on ? 'Visible' : 'Invisible pour l’instant',
       on
-        ? `Visible jusqu’à minuit · ${dispoSlotLabel(slot)} · ${quartier}. Expire aussi à la confirmation d’une sortie.`
-        : 'Tu n’es plus signalé comme dispo.',
+        ? 'Ça s’arrête à la fin du créneau, à minuit, ou dès que tu confirmes une table.'
+        : 'Les autres ne peuvent plus te proposer de moment.',
     );
     navigation.goBack();
   };
 
   const onCreateAnnonce = () => {
     if (!quartier.trim()) {
-      Alert.alert('Quartier requis', 'Indique le quartier pour ce soir.');
+      Alert.alert('Quartier requis', 'Indique le quartier.');
       return;
+    }
+    if (useFree) {
+      if (!frDateInputToYmd(freeDate) || !normalizeDispoHhMm(freeTime)) {
+        Alert.alert(
+          'Créneau',
+          'Indique un jour (JJ/MM/AAAA) et une heure (HH:mm) valides.',
+        );
+        return;
+      }
     }
     if (categories.includes('autre') && !categoryDetail.trim()) {
       Alert.alert(
-        'Précise la sortie',
+        'Précise le moment',
         'Quand tu coches Autre, indique ce que tu as en tête (ex. bowling…).',
       );
       return;
@@ -141,6 +223,7 @@ export function DispoSoirScreen() {
         ? 'autre'
         : (payload.dispoCategories[0] ?? 'restaurant')
     ) as OutingCategory;
+    const prefill = dispoSlotCreatePrefill(payload.dispoSlot ?? 'soir');
     navigation.navigate('MainTabs', {
       screen: 'Create',
       params: {
@@ -149,13 +232,35 @@ export function DispoSoirScreen() {
         categoryDetail:
           primaryCat === 'autre' ? categoryDetail.trim() : undefined,
         neighborhood: quartier,
-        budgetMaxEuros: budgetMax,
         topic: topic.trim() || undefined,
         excludedTopics: exclusions.trim() || undefined,
-        timeLabel: slot === 'flexible' ? '19:30' : slot,
-        flexibleSlot: slot === 'flexible',
+        timeLabel: prefill.timeLabel,
+        dateOffsetDays: prefill.dateOffsetDays,
       },
     });
+  };
+
+  const selectShortcut = (id: string) => {
+    setUseFree(false);
+    setSlot(id);
+    setFreeTime('');
+    const today = parisYmd(Date.now()) || '';
+    if (id === 'demain' && today) {
+      setFreeDate(ymdToFrDateInput(addParisDays(today, 1)));
+    } else if (today) {
+      setFreeDate(ymdToFrDateInput(today));
+    }
+  };
+
+  const onFreeDateChange = (t: string) => {
+    setFreeDate(t);
+    setUseFree(true);
+  };
+
+  const onFreeTimeChange = (t: string) => {
+    const cleaned = t.replace(/[^0-9:hH.]/g, '').slice(0, 5);
+    setFreeTime(cleaned);
+    setUseFree(true);
   };
 
   return (
@@ -164,41 +269,38 @@ export function DispoSoirScreen() {
       contentContainerStyle={styles.wrap}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>Dispo ce soir</Text>
+      <Text style={styles.title}>Dispo</Text>
       <Text style={styles.body}>
-        Signale ta disponibilité pour une sortie improvisée ce soir
-        (créneau, catégorie, quartier, budget). Pas un fil social — juste
-        pour se retrouver IRL. Expire à minuit ou à la confirmation.
+        {`Les autres peuvent te proposer un moment.\nÇa s’arrête à la fin du créneau, à minuit, ou dès que tu confirmes une table.`}
       </Text>
 
       <View style={styles.card}>
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Je suis dispo ce soir</Text>
+            <Text style={styles.label}>Je suis dispo</Text>
             <Text style={styles.hint}>
-              {on
-                ? 'Visible dans Dispo ce soir · expire à minuit'
-                : 'Masqué pour l’instant'}
+              {on ? 'Visible' : 'Invisible pour l’instant'}
             </Text>
           </View>
           <Switch
             value={on}
             onValueChange={setOn}
-            trackColor={{ true: colors.primarySoft, false: colors.border }}
-            thumbColor={on ? colors.primary : colors.surface}
+            trackColor={{ true: colors.primary, false: colors.border }}
+            ios_backgroundColor={colors.border}
+            thumbColor={colors.white}
           />
         </View>
       </View>
 
       <Text style={styles.section}>Créneau *</Text>
-      <Text style={styles.sectionHint}>À partir de quelle heure ?</Text>
+      <Text style={styles.sectionHint}>Quand es-tu libre ?</Text>
       <View style={styles.chips}>
         {DISPO_SLOT_OPTIONS.map((s) => {
-          const selected = slot === s.id;
+          const selected = !useFree && slot === s.id;
           return (
             <Pressable
               key={s.id}
-              onPress={() => setSlot(s.id)}
+              onPress={() => selectShortcut(s.id)}
               style={[styles.chip, selected && styles.chipOn]}
             >
               <Text style={[styles.chipText, selected && styles.chipTextOn]}>
@@ -207,11 +309,58 @@ export function DispoSoirScreen() {
             </Pressable>
           );
         })}
+        <Pressable
+          onPress={() => {
+            setUseFree(true);
+            freeDateRef.current?.focus();
+          }}
+          style={[styles.chip, useFree && styles.chipOn]}
+          accessibilityRole="button"
+          accessibilityState={{ selected: useFree }}
+          accessibilityLabel="Autre créneau : jour et heure libres"
+        >
+          <Text style={[styles.chipText, useFree && styles.chipTextOn]}>
+            Autre
+          </Text>
+        </Pressable>
       </View>
+
+      <Text style={styles.sectionHint}>Autre : jour et heure libres</Text>
+      <Text style={styles.freeLabel}>Jour</Text>
+      <TextInput
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
+        ref={freeDateRef}
+        style={[styles.input, useFree && styles.inputOn]}
+        value={freeDate}
+        onChangeText={onFreeDateChange}
+        onFocus={() => setUseFree(true)}
+        placeholder="JJ/MM/AAAA"
+        placeholderTextColor={colors.textMuted}
+        keyboardType="numbers-and-punctuation"
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel="Jour libre"
+      />
+      <Text style={styles.freeLabel}>Heure</Text>
+      <TextInput
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
+        style={[styles.input, useFree && styles.inputOn]}
+        value={freeTime}
+        onChangeText={onFreeTimeChange}
+        onFocus={() => setUseFree(true)}
+        placeholder="HH:mm (ex. 15:30)"
+        placeholderTextColor={colors.textMuted}
+        keyboardType="numbers-and-punctuation"
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel="Heure libre"
+      />
 
       <Text style={styles.section}>Catégorie *</Text>
       <Text style={styles.sectionHint}>
-        Restaurant, bar, culture… au moins une si tu actives la dispo.
+        Restaurant, bar, culture, sport… au moins une si tu actives la dispo.
       </Text>
       <View style={styles.chips}>
         {ALL_CATEGORIES.map((id) => {
@@ -230,26 +379,36 @@ export function DispoSoirScreen() {
         })}
       </View>
       {hint ? <Text style={styles.error}>{hint}</Text> : null}
-      {categories.includes('autre') ? (
-        <>
-          <Text style={styles.sectionHint}>Précise la sortie</Text>
-          <TextInput
-            style={styles.input}
-            value={categoryDetail}
-            onChangeText={setCategoryDetail}
-            placeholder="Ex. balade, promenade de chien, café, atelier…"
-            placeholderTextColor={colors.textMuted}
-            autoCorrect={false}
-            accessibilityLabel="Précise la sortie"
-          />
-        </>
-      ) : null}
+      {/* Champ libre « Autre » toujours visible : écrire coche Autre. */}
+      <TextInput
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
+        style={[
+          styles.input,
+          styles.categoryFree,
+          categories.includes('autre') && categoryDetail.trim() !== '' && styles.inputOn,
+        ]}
+        value={categoryDetail}
+        onChangeText={(t) => {
+          setCategoryDetail(t);
+          if (t.trim() && !categories.includes('autre')) {
+            setCategories((prev) => [...prev, 'autre']);
+          }
+        }}
+        placeholder="Autre : précise (ex. balade, café, atelier)"
+        placeholderTextColor={colors.textMuted}
+        autoCorrect={false}
+        maxLength={60}
+        accessibilityLabel="Autre : précise le moment"
+      />
 
       <Text style={styles.section}>Quartier *</Text>
       <Text style={styles.sectionHint}>
         Choisis une suggestion ou écris n’importe quel quartier.
       </Text>
       <TextInput
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
         style={styles.input}
         value={quartier}
         onChangeText={(t) => {
@@ -290,49 +449,10 @@ export function DispoSoirScreen() {
         </View>
       ) : null}
 
-      <Text style={styles.section}>Budget max *</Text>
-      <Text style={styles.sectionHint}>
-        Ce que tu es prêt à mettre pour une sortie ce soir.
-      </Text>
-      <View style={styles.chips}>
-        {BUDGET_PRESETS.map((b) => {
-          const selected = budgetMax === b;
-          return (
-            <Pressable
-              key={b}
-              onPress={() => setBudgetMax(b)}
-              style={[styles.chip, selected && styles.chipOn]}
-            >
-              <Text style={[styles.chipText, selected && styles.chipTextOn]}>
-                ≤ {b} €
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Text style={styles.sectionHint}>Autre budget max</Text>
+      <Text style={styles.section}>Sujet</Text>
       <TextInput
-        style={styles.input}
-        value={
-          (BUDGET_PRESETS as readonly number[]).includes(budgetMax)
-            ? ''
-            : String(budgetMax)
-        }
-        onChangeText={(t) => {
-          const digits = t.replace(/\D/g, '');
-          if (digits === '') return;
-          const n = parseInt(digits, 10);
-          if (!Number.isNaN(n)) setBudgetMax(n);
-        }}
-        placeholder="Ex. 30"
-        placeholderTextColor={colors.textMuted}
-        keyboardType="number-pad"
-        maxLength={4}
-        selectTextOnFocus
-      />
-
-      <Text style={styles.section}>Sujet (optionnel)</Text>
-      <TextInput
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
         style={styles.input}
         value={topic}
         onChangeText={setTopic}
@@ -340,9 +460,11 @@ export function DispoSoirScreen() {
         placeholderTextColor={colors.textMuted}
       />
 
-      <Text style={styles.section}>Exclusions (optionnel)</Text>
+      <Text style={styles.section}>Exclusions</Text>
       <Text style={styles.sectionHint}>Séparées par des virgules.</Text>
       <TextInput
+        selectionColor={colors.primary}
+        cursorColor={colors.primary}
         style={styles.input}
         value={exclusions}
         onChangeText={setExclusions}
@@ -358,7 +480,7 @@ export function DispoSoirScreen() {
         style={styles.ctaSecondary}
       />
       <Text style={styles.footerHint}>
-        Même règles qu’une sortie : 10 min pour confirmer, caution 20 €,
+        Mêmes règles qu’un moment : 10 min pour confirmer, caution 20 €,
         adresse exacte après confirmation.
       </Text>
     </ScrollView>
@@ -366,6 +488,7 @@ export function DispoSoirScreen() {
 }
 
 const styles = StyleSheet.create({
+  categoryFree: { marginTop: spacing.sm },
   scroll: { flex: 1, backgroundColor: colors.background },
   wrap: { padding: spacing.xl, paddingBottom: spacing.xxxl },
   title: { ...typography.title, color: colors.text, marginBottom: spacing.md },
@@ -381,7 +504,6 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xl,
     borderWidth: 1,
     borderColor: colors.border,
-    ...shadows.soft,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   label: { ...typography.bodyStrong, color: colors.text },
@@ -398,6 +520,12 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     marginBottom: spacing.md,
   },
+  freeLabel: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    fontFamily: fonts.medium,
+    marginBottom: spacing.xs,
+  },
   chips: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -410,7 +538,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: colors.chipBorder,
   },
   chipOn: {
     backgroundColor: colors.primary,
@@ -418,7 +546,7 @@ const styles = StyleSheet.create({
   },
   chipText: {
     ...typography.caption,
-    color: colors.textSecondary,
+    color: colors.chipText,
     fontFamily: fonts.semiBold,
   },
   chipTextOn: { color: colors.white },
@@ -438,6 +566,9 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginBottom: spacing.sm,
   },
+  inputOn: {
+    borderColor: colors.primary,
+  },
   quartierList: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -453,9 +584,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-  quartierItemOn: { backgroundColor: colors.primarySoft },
+  quartierItemOn: { backgroundColor: colors.surface },
   quartierText: { ...typography.body, color: colors.text },
-  quartierTextOn: { color: colors.primaryDark, fontFamily: fonts.semiBold },
+  quartierTextOn: { color: colors.text, fontFamily: fonts.semiBold },
   cta: { marginTop: spacing.xxl },
   ctaSecondary: { marginTop: spacing.md },
   footerHint: {
